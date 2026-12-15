@@ -11,7 +11,16 @@ python -m generation generate --seed 42
 python -m generation verify-map --map-dir ../../dataset/.staging/maps/map_42
 ```
 
-这会生成一张有 60 栋主体建筑的广场街区地图。校验命令从磁盘重新读取地图，检查世界存档、体素数组和语义清单是否一致。生成下一张地图时，换一个种子或用 `--output-dir` 指定新目录。固定种子、模板库和生成参数可以复现同一布局。
+这会生成一张有 60 栋主体建筑的广场街区地图。校验命令从磁盘重新读取地图，检查世界存档、体素数组和语义清单是否一致。固定种子、模板库和生成参数可以复现同一布局。
+
+同一地图种子默认对应同一目录。目录已有内容时，生成器默认拒绝覆盖。若要保留种子 100 的两种布局，可分别指定新目录，后续把对应目录传给 `--map-dir`。
+
+```shell
+python -m generation generate --seed 100 --topology plaza_grid --output-dir ../../dataset/.staging/maps/map_100_grid
+python -m generation generate --seed 100 --topology multi_cluster --output-dir ../../dataset/.staging/maps/map_100_clusters
+```
+
+只想换一批路线时，可直接对原地图重复运行路线生成命令。地图生成的 `--overwrite` 会替换整个地图目录，原有路线和指令也会随之移除。
 
 | 在仓库根目录的 `dataset/.staging/maps/map_42/` 中 | 内容与用途 |
 | --- | --- |
@@ -25,8 +34,8 @@ python -m generation verify-map --map-dir ../../dataset/.staging/maps/map_42
 | --- | --- | --- |
 | `world_generation` | 模板库、生成参数 | `world/`、`voxels.npz`、`manifest.json` |
 | `walkable_map` | `voxels.npz`、`manifest.json` | `walkable_map.json` |
-| `route_generation` | `walkable_map.json`、`manifest.json` | `routes/routes.json`（完整长路线）、`routes/generation_report.json`（生成报告） |
-| `instruction` | `manifest.json`、`routes/routes.json` | `instructions/instructions.json`（英文导航指令） |
+| `route_generation` | `walkable_map.json`、`manifest.json` | 每次新建 `routes/batch_000001/` 等编号目录，保存 `routes.json` 和 `generation_report.json` |
+| `instruction` | `manifest.json`、选中批次的 `routes.json` | 同一批次下的 `instructions/instructions.json`（英文导航指令） |
 | `capture` | 地图元信息、体素、可通行地图、`world/`、路线和指令 | [数据集](../dataset/README.md)的 `dataset/index.jsonl`、共享世界、参考路线与采集结果 |
 
 上面的示例地图位于仓库的 `dataset/.staging/maps/map_42/`。从**仓库根目录**运行以下命令，路线命令会在缺少 `walkable_map.json` 时先生成它，再采样完整长路线。
@@ -35,7 +44,7 @@ python -m generation verify-map --map-dir ../../dataset/.staging/maps/map_42
 python -m mcvln.route_generation --map-dir dataset/.staging/maps/map_42 --num-routes 10 --seed 42
 ```
 
-坐标约定见[可通行地图 README](../walkable_map/README.md)，路线字段和采样参数见[路线生成 README](../route_generation/README.md)。
+指令和采集模块默认使用编号最大的已完成路线批次。坐标约定见[可通行地图 README](../walkable_map/README.md)，批次选择和采样参数见[路线生成 README](../route_generation/README.md)。
 
 ## 模板库与世界生成怎样配合
 

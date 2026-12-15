@@ -9,8 +9,8 @@
     result = generate_instructions(config)
     print(result.num_instructions, result.output_path)
 
-generate_instructions 读取 manifest.json、routes/routes.json 和模板，
-完成全部路线后写入 instructions/instructions.json。实际路径由配置决定。
+generate_instructions 读取 manifest.json、选定批次的路线和模板，
+完成全部路线后写入对应的指令文件。实际路径由配置决定。
 generate_from_data 接收已加载的数据，只返回结果；可随后调用 result.save()。
 第一版信任上游数据，不重新生成路线，不执行通行性、可见性或回放核验。
 

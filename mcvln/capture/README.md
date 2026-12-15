@@ -12,7 +12,7 @@
 MINESTUDIO_GPU_RENDER=1 xvfb-run -a python -m mcvln.capture --map-dir dataset/.staging/maps/map_42 --route-id route_000006 --return-to-start
 ```
 
-`CaptureConfig(..., return_to_start=True)` 默认读取 `instructions/return_to_start.json`。选错单程指令会报错。显式指定返程版指令文件时也会根据任务标记执行往返。一次回放中仅在起点初始化环境，控制器沿去程参考点前进，在原目标处掉头，沿相同路径倒序走回起点。回程的 RGB、动作和位姿由游戏重新采集。
+`CaptureConfig(..., return_to_start=True)` 默认读取所选批次的 `instructions/return_to_start.json`。选错单程指令会报错。显式指定返程版指令文件时也会根据任务标记执行往返。一次回放中仅在起点初始化环境，控制器沿去程参考点前进，在原目标处掉头，沿相同路径倒序走回起点。回程的 RGB、动作和位姿由游戏重新采集。
 
 数据集保存完整往返路径。折返点只记录一次，最终目标与起点相同。`alignment.json` 的 `turnaround_frame` 是首次到达折返点的帧，最后一句从该帧开始覆盖全部掉头和返程动作。单程和对应往返样本保持在同一数据划分中。若设置了 `--max-steps`，应为往返两段和掉头预留足够的实际动作数。
 
@@ -34,13 +34,17 @@ MINESTUDIO_GPU_RENDER=1 xvfb-run -a python -m mcvln.capture --map-dir dataset/.s
 
 ## 2. 默认文件关系
 
+默认选择 `map_dir/routes/` 下带 `.complete` 标记且编号最大的批次。该标记只表示路线已生成齐全，采集前还需为同一批次生成指令。下表以第一批为例。
+
 | 路径 | 含义 |
 | --- | --- |
 | `map_dir/world/` | Java 世界存档，含 `level.dat` 和 `region/`。 |
-| `map_dir/routes/routes.json` | 完整路线；必须包含 `route_id` 和非空 `path_world`。 |
-| `map_dir/instructions/instructions.json` | 前面 instruction 模块的嵌套输出。 |
+| `map_dir/routes/batch_000001/routes.json` | 完整路线，必须包含 `route_id` 和非空 `path_world`。 |
+| `map_dir/routes/batch_000001/instructions/instructions.json` | 同一批次的单程指令。 |
 | `map_dir/manifest.json`、`walkable_map.json`、`voxels.npz` | 世界与路线验收所需的地图数据，均在地图目录下。 |
 | `dataset/` | 仓库根目录下的正式数据集，与 `mcvln/` 并列。 |
+
+指定历史批次时，给采集命令加 `--routes-path routes/batch_000001/routes.json`，程序自动从该批次读取指令。指令另存时，再用 `--instructions-path` 指定对应文件。没有已完成批次时，沿用旧地图的 `map_dir/routes/routes.json` 和 `map_dir/instructions/`。
 
 `--map-dir` 和显式 `--output-dir` 的相对路径以当前工作目录为基准。其余输入路径相对 `map_dir` 解析。配置内保存绝对路径。路线坐标直接使用 `[x,y,z]` 的 `path_world`，不再次转换网格坐标，也不增加眼高或格心偏移。
 
@@ -64,7 +68,7 @@ MINESTUDIO_GPU_RENDER=1 xvfb-run -a python -m mcvln.capture --map-dir dataset/.s
 
 成功回执包含 `num_routes`、`num_completed`、关联的 `num_instructions`、`index_path` 和 `output_dir`。使用 `--json-stdout` 时，采集期间的标准输出日志重定向到 stderr，stdout 留给 JSON 回执。运行失败返回非零状态。
 
-首次采集时，`dataset/` 内可以已有 `.staging/`。已有正式数据时，默认拒绝覆盖。若需独立批次，传入 `--output-dir dataset/.staging/batches/run_01` 指定新目录。省略 `--route-id` 会采集该地图的全部路线。
+首次采集时，`dataset/` 内可以已有 `.staging/`。已有正式数据时，默认拒绝覆盖。若需独立采集目录，传入 `--output-dir dataset/.staging/batches/run_01` 指定新目录。省略 `--route-id` 会采集所选批次的全部路线。
 
 ## 4. Python 调用
 

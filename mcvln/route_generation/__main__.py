@@ -9,7 +9,7 @@ from . import RouteConfig, generate_routes
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--map-dir", required=True, type=Path, help="含 manifest.json 的地图目录")
-    parser.add_argument("--output-dir", type=Path, help="默认写入地图目录下的 routes/")
+    parser.add_argument("--output-dir", type=Path, help="默认新建 routes/batch_XXXXXX/，自定义目录不覆盖已有结果")
     parser.add_argument("--route-mode", choices=("normal", "detour"), help="普通导航（默认）或主动绕行")
     parser.add_argument("--min-turn-gap", type=int, help="普通导航相邻转弯的最短间隔，默认 8 格")
     parser.add_argument("--max-local-detour", type=float, help="普通导航局部绕行比上限，默认 1.3")
@@ -31,6 +31,8 @@ def main():
         parser.exit(1, f"路线生成失败：{error}\n")
     print(f"生成 {len(result.routes)}/{config.num_routes} 条路线：{result.routes_path}")
     print(f"生成报告：{result.report_path}")
+    if len(result.routes) != config.num_routes:
+        print("路线数量不足，未切换默认批次。")
     return 0 if len(result.routes) == config.num_routes else 1
 
 

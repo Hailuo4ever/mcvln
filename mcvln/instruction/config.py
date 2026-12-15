@@ -4,13 +4,14 @@
 
     map_dir/
     ├── manifest.json
-    ├── routes/routes.json
-    └── instructions/instructions.json
+    └── routes/batch_XXXXXX/
+        ├── routes.json
+        └── instructions/instructions.json
 
 map_dir 相对构造配置时的工作目录解析。显式传入的其他相对路径
 统一相对 map_dir 解析；默认模板使用本文件同目录的 templates.json。
 
-本模块只组织配置，不读取输入文件、不检查上游数据、不创建输出目录。
+默认选取最近的完整路线批次，兼容旧版目录。构造配置时不读取路线内容或创建输出目录。
 """
 
 from __future__ import annotations
@@ -20,6 +21,11 @@ from os import PathLike
 from pathlib import Path
 from secrets import randbits
 from typing import Any, Dict, Optional, Union
+
+if __package__ == "instruction":
+    from route_batches import route_inputs
+else:
+    from ..route_batches import route_inputs
 
 
 __all__ = ["InstructionConfig"]
@@ -65,9 +71,7 @@ class InstructionConfig:
     def __post_init__(self) -> None:
         map_dir = Path(self.map_dir).expanduser().resolve()
         self.map_dir = map_dir
-        self.routes_path = _resolve_path(
-            self.routes_path, map_dir, Path("routes") / "routes.json"
-        )
+        self.routes_path, instructions = route_inputs(map_dir, self.routes_path)
         self.manifest_path = _resolve_path(
             self.manifest_path, map_dir, "manifest.json"
         )
@@ -76,7 +80,7 @@ class InstructionConfig:
             map_dir,
             Path(__file__).resolve().with_name("templates.json"),
         )
-        self.output_dir = _resolve_path(self.output_dir, map_dir, "instructions")
+        self.output_dir = _resolve_path(self.output_dir, map_dir, instructions)
 
         if self.seed is None:
             self.seed = randbits(32)

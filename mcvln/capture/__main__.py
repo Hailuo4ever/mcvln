@@ -20,8 +20,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--map-dir", required=True, help="Map directory, relative to the current working directory.")
     for flag, description in (
         ("world-dir", "Existing world directory; default: world/"),
-        ("routes-path", "Routes JSON; default: routes/routes.json"),
-        ("instructions-path", "Instruction JSON; use return_to_start.json in return mode"),
+        ("routes-path", "Routes JSON, defaults to the latest complete batch or legacy routes"),
+        ("instructions-path", "Instruction JSON in the selected batch, return_to_start.json in return mode"),
     ):
         parser.add_argument("--" + flag, default=None, help=description + ". Relative paths resolve from map-dir.")
     parser.add_argument("--output-dir", help="Dataset root, relative to the working directory. Defaults to the project's dataset/.")

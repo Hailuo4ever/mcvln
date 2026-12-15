@@ -1,15 +1,27 @@
 """Regression tests for the world_generation road contract."""
 
 import unittest
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from .builder import build_grid
+from .builder import build_grid, save_walkable_map
+from .config import WalkableConfig
 from .scanner import VoxelMap
 from .walkability import is_walkable
 
 
 class RoadSurfaceTests(unittest.TestCase):
+    def test_failed_grid_write_preserves_previous_map(self):
+        with TemporaryDirectory() as directory:
+            config = WalkableConfig(directory)
+            save_walkable_map(config, {"grid": [[1]]})
+            original = config.output_path.read_bytes()
+            with self.assertRaises(TypeError):
+                save_walkable_map(config, {"grid": [[object()]]})
+            self.assertEqual(config.output_path.read_bytes(), original)
+            self.assertEqual(list(config.output_path.parent.iterdir()), [config.output_path])
+
     def make_map(self, state, *, legacy=False):
         palette = np.array(["minecraft:air", state, "minecraft:stone",
                             "minecraft:oak_log[axis=y]", "minecraft:water"])

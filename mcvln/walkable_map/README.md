@@ -152,8 +152,8 @@ print("Output:", config.output_path)
 | --- | --- | --- |
 | `world_generation` | 模板库、生成参数 | `world/`、`voxels.npz`、`manifest.json` |
 | `walkable_map` | `voxels.npz`、`manifest.json` | `walkable_map.json` |
-| `route_generation` | `walkable_map.json`、`manifest.json` | `routes/routes.json`（完整长路线）、`routes/generation_report.json`（生成报告） |
-| `instruction` | `manifest.json`、`routes/routes.json` | `instructions/instructions.json`（英文导航指令） |
+| `route_generation` | `walkable_map.json`、`manifest.json` | 每次新建 `routes/batch_000001/` 等编号目录，保存 `routes.json` 和 `generation_report.json` |
+| `instruction` | `manifest.json`、选中批次的 `routes.json` | 同一批次下的 `instructions/instructions.json`（英文导航指令） |
 | `capture` | 地图元信息、体素、可通行地图、`world/`、路线和指令 | [数据集](../dataset/README.md)的 `dataset/index.jsonl`、共享世界、参考路线与采集结果 |
 
 生成完整长路线的命令和 Python 示例见[路线生成 README](../route_generation/README.md)。

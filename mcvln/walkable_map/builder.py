@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -70,9 +71,13 @@ def save_walkable_map(
         exist_ok=True,
     )
 
-    with open(config.output_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
-        f.write("\n")
+    # Concurrent first batches must never read a partially written grid.
+    with TemporaryDirectory(dir=config.output_path.parent) as folder:
+        pending = Path(folder) / config.output_path.name
+        with pending.open("w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+            f.write("\n")
+        pending.replace(config.output_path)
 
 
 def generate_walkable_map(config: WalkableConfig) -> dict:

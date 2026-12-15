@@ -13,7 +13,7 @@
 python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --return-to-start
 ```
 
-对应的 Python 参数是 `InstructionConfig(..., return_to_start=True)`。结果单独写入 `instructions/return_to_start.json`，保留普通的 `instructions/instructions.json` 和原始单程参考路线。此模式使用路线生成器提供的锚点和区间长度。
+对应的 Python 参数是 `InstructionConfig(..., return_to_start=True)`。结果单独写入所选批次的 `instructions/return_to_start.json`，保留普通的 `instructions/instructions.json` 和原始单程参考路线。此模式使用路线生成器提供的锚点和区间长度。
 
 去程仍按相邻特征点分句。最后一段引导到折返点，取消原先的停步要求。整个返程只给模型一句英文提示。
 
@@ -39,16 +39,18 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --r
 
 ## 2. 默认输入与输出
 
-令 `map_dir` 为同一次世界生成任务的地图目录：
+`map_dir` 是地图目录。默认选择 `map_dir/routes/` 下带 `.complete` 标记且编号最大的批次，跳过采样不足的批次。假设第一批是当前选中的批次。
 
 | 路径 | 用途 |
 | --- | --- |
 | `map_dir/manifest.json` | 建筑、入口、道路节点和道路段信息。 |
-| `map_dir/routes/routes.json` | 已生成的完整长路线。 |
+| `map_dir/routes/batch_000001/routes.json` | 已生成的完整长路线。 |
 | 包内 `templates.json` | 默认英文模板库。 |
-| `map_dir/instructions/instructions.json` | 本模块生成的整批结果。 |
+| `map_dir/routes/batch_000001/instructions/instructions.json` | 该批次的单程指令。 |
 
-输出文件名固定为 `instructions.json`。`output_dir` 可以调整默认输出目录；`result.save(path)` 可另存到指定文件。
+没有已完成批次时，沿用旧地图的 `map_dir/routes/routes.json` 和 `map_dir/instructions/`。同一批次若需保留多份单程指令，可用不同的 `--output-dir` 或 `result.save(path)` 另存。
+
+若路线保存在自定义目录，例如 `map_dir/easy/routes.json`，可传 `--routes-path easy/routes.json --output-dir easy/instructions`，采集时传 `--routes-path easy/routes.json --instructions-path easy/instructions/instructions.json`。自定义目录不参与默认批次选择。
 
 下一步将同一地图目录传给[采集模块](../capture/README.md)。采集时用 `--variant-id` 选择每条路线的一份英文指令，默认选 0。采集结果写入仓库根目录的 `dataset/`。
 
@@ -60,16 +62,16 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --r
 python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --num-variants 3
 ```
 
-生成完成后，读取 `dataset/.staging/maps/map_42/instructions/instructions.json`。
+从终端回执查看实际输出位置。需要指定历史批次时，给上面的命令加 `--routes-path routes/batch_000001/routes.json`，指令默认保存到该批次的 `instructions/`。采集时也传入相同的 `--routes-path`。
 添加 `--json-stdout` 可获得 JSON 回执，字段为 `num_routes`、`num_instructions`、实际 `seed` 和绝对 `output_path`；结果文件仍会保存。
 
 | 参数 | 默认值或含义 |
 | --- | --- |
 | `--map-dir` | 必填，地图目录。 |
 | `--manifest-path` | 默认 `manifest.json`。 |
-| `--routes-path` | 默认 `routes/routes.json`。 |
+| `--routes-path` | 默认取编号最大的已完成批次中的 `routes.json`。 |
 | `--templates-path` | 默认包内 `templates.json`。 |
-| `--output-dir` | 默认 `instructions`。 |
+| `--output-dir` | 默认写入所选批次下的 `instructions/`。 |
 | `--seed` | 省略时生成并记录一个实际基础种子；`0` 是有效种子。 |
 | `--num-variants` | 默认 `1`，每条路线生成的版本数，至少为 `1`。 |
 | `--combine-probability` | 仅无锚点区间的旧数据使用，默认 `0.5`，范围 `[0, 1]`。 |

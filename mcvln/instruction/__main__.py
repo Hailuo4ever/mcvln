@@ -57,7 +57,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--routes-path", default=None,
-        help="Routes JSON path, relative to map-dir unless absolute; default: routes/routes.json.",
+        help="Routes JSON relative to map-dir or absolute. Defaults to the latest complete batch or legacy routes.",
     )
     parser.add_argument(
         "--manifest-path", default=None,
@@ -69,7 +69,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--output-dir", default=None,
-        help="Output directory, relative to map-dir unless absolute; default: instructions/.",
+        help="Output directory relative to map-dir or absolute. Defaults to the selected batch's instructions/.",
     )
     parser.add_argument(
         "--seed", type=int, default=None,

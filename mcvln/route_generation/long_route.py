@@ -14,6 +14,11 @@ from .anchors import Anchor, extract_and_validate_anchors
 from .config import RouteConfig
 from .road_graph import RoadEdge, RoadGraph, build_road_graph
 
+if __package__ == "route_generation":
+    from route_batches import reserve_output
+else:
+    from ..route_batches import reserve_output
+
 
 Point = tuple[int, int]
 
@@ -527,8 +532,8 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
     """读取地图和 manifest，构建锚点图并批量生成长路线。
 
     输出：
-        output_dir/routes.json
-        output_dir/generation_report.json
+        默认在地图的 routes/batch_XXXXXX/ 下写入路线和报告。
+        通过返回值的 routes_path、report_path 取得实际输出路径。
     """
     if not isinstance(config, RouteConfig):
         raise TypeError("config must be a RouteConfig")
@@ -613,9 +618,9 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
         "failure_reasons": dict(failure_counts),
     }
 
-    config.output_dir.mkdir(parents=True, exist_ok=True)
-    routes_path = config.output_dir / "routes.json"
-    report_path = config.output_dir / "generation_report.json"
+    folder, managed = reserve_output(config.manifest_path.parent, config.output_dir)
+    routes_path = folder / "routes.json"
+    report_path = folder / "generation_report.json"
 
     routes_data = {
         "world_id": config.world_id,
@@ -623,13 +628,16 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
         "routes": routes,
     }
 
-    with routes_path.open("w", encoding="utf-8", newline="\n") as f:
+    with routes_path.open("x", encoding="utf-8", newline="\n") as f:
         json.dump(routes_data, f, ensure_ascii=False, indent=2)
         f.write("\n")
 
-    with report_path.open("w", encoding="utf-8", newline="\n") as f:
+    with report_path.open("x", encoding="utf-8", newline="\n") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
         f.write("\n")
+
+    if managed and not report["failed_routes"]:
+        (folder / ".complete").touch(exist_ok=False)
 
     return RouteGenerationResult(
         routes=routes,

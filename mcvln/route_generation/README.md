@@ -310,14 +310,29 @@ A -> (x1,z1) -> (x2,z1) -> B
 
 ## 7. 输出数据
 
-命令行默认将结果写入输入地图的 `routes/` 子目录。
+默认每次生成都在地图的 `routes/` 下新建一个编号目录。同一张地图重复使用相同的路线种子也会分开保存。下面以两次成功生成为例，第一批还生成了单程和往返指令。
 
 ``` text
 demo/
 └── routes/
-    ├── routes.json
-    └── generation_report.json
+    ├── batch_000001/
+    │   ├── routes.json
+    │   ├── generation_report.json
+    │   ├── .complete
+    │   └── instructions/
+    │       ├── instructions.json
+    │       └── return_to_start.json
+    └── batch_000002/
+        ├── routes.json
+        ├── generation_report.json
+        └── .complete
 ```
+
+只有生成满指定数量的路线并保存结果后，批次才有 `.complete` 标记。采样不足时保留已生成的路线和报告，命令返回非零状态。指令和采集模块默认选择有完成标记且编号最大的批次。没有已完成批次时，仍可使用旧地图的 `routes/routes.json` 和 `instructions/`。
+
+若要指定第一批，给指令生成和采集命令都加上 `--routes-path routes/batch_000001/routes.json`。每批的路线编号独立，引用一条路线时请同时记录地图、批次和 `route_id`。
+
+显式将 `--output-dir` 指向该地图的 `routes/` 时仍按批次保存。其他自定义目录直接保存两个 JSON 文件，若其中已有路线文件或报告则拒绝覆盖。自定义目录下的结果需用 `--routes-path` 显式指定。
 
 ### 7.1 `routes.json`
 
@@ -363,7 +378,7 @@ demo/
 
   字段                 含义
   -------------------- ---------------------------------------------------
-  `route_id`           完整路线唯一 ID。
+  `route_id`           批次内唯一的路线 ID。
   `world_id`           路线所属世界 ID。
   `seed`               本次生成使用的随机种子或可复现的路线级种子。
   `start_anchor_id`    起点锚点 ID。
@@ -433,7 +448,7 @@ demo/
 python -m mcvln.route_generation --map-dir dataset/.staging/maps/map_42 --num-routes 10 --seed 42
 ```
 
-在仓库的 `mcvln/` 目录运行时，入口为 `python -m route_generation`，示例地图的相对路径为 `../dataset/.staging/maps/map_42`。命令优先读取 `walkable_map.json`。缺少该文件时，自动调用项目中的 `walkable_map` 从 `voxels.npz` 和 `manifest.json` 生成。默认输出在地图的 `routes/` 子目录，使用 `--output-dir` 可另存一批结果。报告中的 `generated_routes` 是实际生成数，采样不足时命令返回非零状态。
+在仓库的 `mcvln/` 目录运行时，入口为 `python -m route_generation`，示例地图的相对路径为 `../dataset/.staging/maps/map_42`。命令优先读取 `walkable_map.json`。缺少该文件时，自动调用项目中的 `walkable_map` 从 `voxels.npz` 和 `manifest.json` 生成。终端打印本次路线和报告的实际路径，报告中的 `generated_routes` 是实际生成数。
 
 直接调用 Python 接口前，先用可通行模块生成 `walkable_map.json`。`RouteConfig.from_map_dir` 从目录名和清单取得地图元数据，`generate_routes` 读取已有网格。以下示例同样从仓库根目录运行。
 
@@ -444,6 +459,7 @@ config = RouteConfig.from_map_dir(
     "dataset/.staging/maps/map_42", num_routes=10, seed=42
 )
 result = generate_routes(config)
+print(result.routes_path, result.report_path)
 ```
 
 ## 10. 与其他模块的关系
@@ -452,8 +468,8 @@ result = generate_routes(config)
 | --- | --- | --- |
 | `world_generation` | 模板库、生成参数 | `world/`、`voxels.npz`、`manifest.json` |
 | `walkable_map` | `voxels.npz`、`manifest.json` | `walkable_map.json` |
-| `route_generation` | `walkable_map.json`、`manifest.json` | `routes/routes.json`（完整长路线）、`routes/generation_report.json`（生成报告） |
-| `instruction` | `manifest.json`、`routes/routes.json` | `instructions/instructions.json`（英文导航指令） |
+| `route_generation` | `walkable_map.json`、`manifest.json` | 每次新建 `routes/batch_000001/` 等编号目录，保存 `routes.json` 和 `generation_report.json` |
+| `instruction` | `manifest.json`、选中批次的 `routes.json` | 同一批次下的 `instructions/instructions.json`（英文导航指令） |
 | `capture` | 地图元信息、体素、可通行地图、`world/`、路线和指令 | [数据集](../dataset/README.md)的 `dataset/index.jsonl`、共享世界、参考路线与采集结果 |
 
 将同一个地图目录传给[指令生成模块](../instruction/README.md)，即可根据路线锚点、逐段步数和世界坐标生成英文导航指令。

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from ..dataset.paths import dataset_path
+from ..route_batches import route_inputs
 
 
 PathInput = Union[str, PathLike[str]]
@@ -56,9 +57,9 @@ class CaptureConfig:
         base = Path(self.map_dir).expanduser().resolve()
         self.map_dir = base
         self.world_dir = _resolve(self.world_dir, base, "world")
-        self.routes_path = _resolve(self.routes_path, base, "routes/routes.json")
+        self.routes_path, instructions = route_inputs(base, self.routes_path)
         filename = "return_to_start.json" if self.return_to_start else "instructions.json"
-        self.instructions_path = _resolve(self.instructions_path, base, "instructions/" + filename)
+        self.instructions_path = _resolve(self.instructions_path, base, str(instructions / filename))
         self.output_dir = dataset_path(self.output_dir)
         for name in ("render_width", "render_height", "max_steps", "max_steps_without_progress"):
             if getattr(self, name) <= 0:
