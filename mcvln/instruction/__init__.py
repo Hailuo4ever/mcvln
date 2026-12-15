@@ -37,6 +37,7 @@ from .generator import (
     generate_from_data,
     generate_instructions,
 )
+from .verify import verify_instructions
 
 
 __all__ = [
@@ -55,4 +56,5 @@ __all__ = [
     "InstructionGenerationError",
     "generate_from_data",
     "generate_instructions",
+    "verify_instructions",
 ]

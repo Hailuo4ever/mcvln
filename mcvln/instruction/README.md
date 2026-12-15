@@ -2,7 +2,7 @@
 
 对路线生成器输出的每对相邻锚点生成一句英文导航指令。每个语言版本保留完整路线的 `text`，其中 `sentences[i]` 指导从 `anchor_ids[i]` 走到 `anchor_ids[i+1]`，包括到达该点时的转向或停止动作。57 个锚点对应 56 句。
 
-第一版按上游世界、路线和语义信息正确的前提工作，不重复执行通行性、可见性或回放核验。
+生成时自动核对路线、事件及全部语言版本。任一条失败会终止整批写入，保留原文件。
 本模块直接读取 `manifest.json` 和路线数据，无需再次读取可通行地图、体素数组或 Minecraft 存档。
 
 ## 原路返回任务
@@ -35,6 +35,7 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --r
 | `templates.json` | 保存固定模板 ID、英文句式、适用条件和槽位绑定。 |
 | `language.py` | 匹配相邻事件，选择模板并记录文本与事件的对应关系。 |
 | `generator.py` | 读取输入、组织批量生成、汇总结果并保存。 |
+| `validation.py`、`verify.py` | 生成时逐条检查一致性，并支持只读复验已保存的文件。 |
 | `README.md` | 说明接口、数据格式和调用方式。 |
 
 ## 2. 默认输入与输出
@@ -63,7 +64,7 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --n
 ```
 
 从终端回执查看实际输出位置。需要指定历史批次时，给上面的命令加 `--routes-path routes/batch_000001/routes.json`，指令默认保存到该批次的 `instructions/`。采集时也传入相同的 `--routes-path`。
-添加 `--json-stdout` 可获得 JSON 回执，字段为 `num_routes`、`num_instructions`、实际 `seed` 和绝对 `output_path`；结果文件仍会保存。
+添加 `--json-stdout` 可获得 JSON 回执，字段为 `num_routes`、`num_instructions`、实际 `seed`、绝对 `output_path` 和 `validation`。成功时 `validation` 为 `passed`。
 
 | 参数 | 默认值或含义 |
 | --- | --- |
@@ -76,10 +77,27 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --n
 | `--num-variants` | 默认 `1`，每条路线生成的版本数，至少为 `1`。 |
 | `--combine-probability` | 仅无锚点区间的旧数据使用，默认 `0.5`，范围 `[0, 1]`。 |
 | `--json-stdout` | 使用 JSON 输出成功回执。 |
+| `--verify-only` | 只读复核已保存的指令。使用文件内记录的种子、变体数和组合概率。 |
 
 路径约定：`map_dir` 相对构造配置时的工作目录解析；其他显式相对路径均相对 `map_dir` 解析。
 默认模板始终取自包目录。所有生效路径在 `InstructionConfig` 中保存为绝对路径。
 CLI 成功退出码为 `0`，运行错误为 `1`，参数错误为 `2`；失败信息写入 stderr。
+
+### 复核已有指令
+
+从项目根目录运行以下命令。第一条检查最新完整批次的单程指令，第二条检查指定批次的往返指令。仅在已生成对应文件时使用。
+
+```bash
+python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --verify-only
+python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 \
+    --routes-path routes/batch_000001/routes.json --return-to-start --verify-only
+```
+
+生成时检查同一世界内路线编号是否重复、路线步数、锚点与地图位置、事件顺序和坐标、路口转向、每个版本的事件引用、句子区间、全文和终点。往返任务还检查折返点及唯一的返程提示。道路转向按路口中心线判断，路宽范围内为走到侧门而移动一格可以与路口动作不同。
+
+只读复验用本次指定的地图、路线和模板在内存中重建指令，与已保存的事件、文本及区间逐项比较。Python 可调用 `verify_instructions(config)`。文件内旧的绝对路径不会用于读取数据。自定义模板或目录需要传入与生成时对应的 `--templates-path` 和 `--output-dir`。人工改写、模板变化或生成规则变化均可能导致复验不一致。复验失败返回非零退出码，原文件保持不变。
+
+这些检查不能判断第一人称视角下地标是否被遮挡、同名建筑是否容易混淆，或玩家能否实际走通。此类问题仍需抽查画面或回放。
 
 ### Python 自动生成并保存
 

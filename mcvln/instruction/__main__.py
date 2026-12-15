@@ -8,8 +8,7 @@
 
     python -m instruction --map-dir path/to/map --seed 42 --json-stdout
 
-路径和默认种子沿用 InstructionConfig。仅检查命令行参数的取值范围，
-不增加场景或路线核验；导入本文件不会读取输入文件或开始生成。
+默认先验收再写入，--verify-only 只读复核已有文件。
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ from typing import Optional, Sequence
 
 from .config import InstructionConfig
 from .generator import generate_instructions
+from .verify import verify_instructions
 
 
 __all__ = ["main"]
@@ -48,7 +48,7 @@ def _probability(value: str) -> float:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Generate English navigation instructions from a Minecraft map and its routes.",
+        description="Generate and validate English navigation instructions, or verify existing output.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(
@@ -88,6 +88,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Add a single cue to retrace the outbound route. Write instructions/return_to_start.json.",
     )
     parser.add_argument(
+        "--verify-only", action="store_true",
+        help="Verify the saved file using its original seed and variant settings. Do not write files.",
+    )
+    parser.add_argument(
         "--json-stdout", action="store_true",
         help="Print one JSON receipt with num_routes, num_instructions, seed and output_path.",
     )
@@ -109,16 +113,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             combine_probability=args.combine_probability,
             return_to_start=args.return_to_start,
         )
-        result = generate_instructions(config)
-        receipt = {
-            "num_routes": result.num_routes,
-            "num_instructions": result.num_instructions,
-            "seed": result.config["seed"],
-            "output_path": str(result.output_path),
-        }
+        if args.verify_only:
+            receipt = verify_instructions(config)
+        else:
+            result = generate_instructions(config)
+            receipt = {
+                "num_routes": result.num_routes,
+                "num_instructions": result.num_instructions,
+                "seed": result.config["seed"],
+                "output_path": str(result.output_path),
+            }
+        receipt["validation"] = "passed"
         if args.json_stdout:
             print(json.dumps(receipt, ensure_ascii=False))
         else:
+            print("已有指令校验通过（只读）" if args.verify_only else "指令校验通过，已保存")
             print("Routes: {}".format(receipt["num_routes"]))
             print("Instructions: {}".format(receipt["num_instructions"]))
             print("Seed: {}".format(receipt["seed"]))

@@ -12,7 +12,7 @@
 generate_instructions 读取 manifest.json、选定批次的路线和模板，
 完成全部路线后写入对应的指令文件。实际路径由配置决定。
 generate_from_data 接收已加载的数据，只返回结果；可随后调用 result.save()。
-第一版信任上游数据，不重新生成路线，不执行通行性、可见性或回放核验。
+每条路线及全部语言版本在保存前做一致性校验。通行性、可见性和回放需另行检查。
 
 路线输入明确支持三种外层形式：
 * [route, ...] 或内存中的路线迭代器；
@@ -44,6 +44,7 @@ from .config import InstructionConfig
 from .events import build_scene_context, extract_events
 from .language import load_templates, render_variants
 from .return_to_start import add_return_cue
+from .validation import check_record, check_route
 
 
 __all__ = [
@@ -198,12 +199,21 @@ def generate_from_data(
     library = load_templates(config.templates_path) if templates is None else templates
     scene = build_scene_context(manifest)
     generated_routes: List[Dict[str, Any]] = []
+    seen = set()
+    if not route_records:
+        raise ValueError("Cannot publish instructions for an empty route batch.")
 
     for route in route_records:
         route_id = str(route["route_id"])
         route_world_id = route.get("world_id")
         world_id = str(route_world_id) if route_world_id is not None else default_world_id
         try:
+            if not world_id.strip() or route["route_id"] is None or not route_id.strip():
+                raise ValueError("Missing world_id or route_id")
+            if (world_id, route_id) in seen:
+                raise ValueError("Duplicate route_id in the same world")
+            seen.add((world_id, route_id))
+            check_route(route, anchor_records, scene)
             events = extract_events(route, scene, anchors=anchor_records)
             variants = render_variants(
                 events, library,
@@ -229,11 +239,12 @@ def generate_from_data(
              **variant.to_dict()}
             for variant in variants
         ]
-        if config.return_to_start:
-            try:
+        try:
+            if config.return_to_start:
                 add_return_cue(route, record)
-            except (KeyError, ValueError, IndexError, TypeError) as error:
-                raise InstructionGenerationError(world_id, route_id, error) from error
+            check_record(route, record, config)
+        except (KeyError, ValueError, IndexError, TypeError) as error:
+            raise InstructionGenerationError(world_id, route_id, error) from error
         generated_routes.append(record)
 
     return GenerationResult(
