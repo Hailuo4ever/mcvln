@@ -440,7 +440,7 @@ demo/
   `feet_y`                        固定导航高度。
   `seed`                          随机种子。
   `num_routes`                    目标路线数量。
-  `min_steps` / `max_steps`       展开后完整路线的移动步数范围。
+  `min_steps` / `max_steps`       单程网格步数默认 200～300 格（含两端），可用 `--min-steps` 和 `--max-steps` 调整。原路返回任务在指令阶段扩展，默认往返共 400～600 格。
   `min_anchors` / `max_anchors`   路线经过的锚点数量范围。
   `max_sampling_attempts`         起终点及锚点路线最大采样次数。
   `max_search_states`              单次候选路线搜索的最大 DFS 状态数，默认 `10000`。

@@ -258,7 +258,7 @@ def _lanes(streets, group, ring_count, prefer_ring, template_id, loads, directio
 
 
 def _find_lot(s, facing, sign, pick, anchor, setback, reach, reserved, buildings, feet, radius, limits,
-              *, plaza_spurs=None):
+              *, building_gap, plaza_spurs=None):
     along = 0 if s.axis == "x" else 1
     angle = rotation_to(anchor["outdoor_facing"], facing)
     sx, _, sz = rotated_size(pick.record["size"], angle)
@@ -285,7 +285,7 @@ def _find_lot(s, facing, sign, pick, anchor, setback, reach, reserved, buildings
             continue
         if any(overlaps(box, r) for r in reserved):
             continue
-        if any(overlaps(box, b["footprint_xz"], 2 if pick.prop or b["worldgen_tier"] == "prop" else 4)
+        if any(overlaps(box, b["footprint_xz"], 2 if pick.prop or b["worldgen_tier"] == "prop" else building_gap)
                for b in buildings):
             continue
         a = s.point(q)
@@ -397,6 +397,7 @@ def _place(spec, topology, picks, rng, grid=None):
             j, facing, sign = lane
             lot = _find_lot(streets[j], facing, sign, pick, entries[primary], setback, reach,
                             reserved + spur_boxes, buildings, feet, radius, limits,
+                            building_gap=spec.building_gap,
                             plaza_spurs=spur_boxes if open_plaza and j < ring_count else None)
             if lot is None:
                 continue

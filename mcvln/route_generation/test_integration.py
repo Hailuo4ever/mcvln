@@ -30,6 +30,12 @@ class MapIntegrationTests(unittest.TestCase):
         (self.directory / "manifest.json").write_text(json.dumps(manifest))
         self.config = RouteConfig.from_map_dir(self.directory, num_routes=1, min_steps=4, seed=42)
 
+    def test_route_length_defaults_and_overrides(self):
+        default = RouteConfig.from_map_dir(self.directory)
+        self.assertEqual((default.min_steps, default.max_steps), (200, 300))
+        custom = RouteConfig.from_map_dir(self.directory, min_steps=400, max_steps=500)
+        self.assertEqual((custom.min_steps, custom.max_steps), (400, 500))
+
     def test_json_outputs_and_legacy_npy(self):
         result = generate_routes(self.config)
         routes = json.loads(result.routes_path.read_bytes())["routes"]

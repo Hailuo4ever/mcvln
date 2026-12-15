@@ -151,7 +151,7 @@ class LayoutTests(unittest.TestCase):
                         buildings, roads, _ = self.draw(seed=seed, topology=topology, building_count=count)
                         segments = {s["segment_id"]: s for s in roads["segments"]}
                         for a, b in combinations(buildings, 2):
-                            gap = 2 if "prop" in (a["worldgen_tier"], b["worldgen_tier"]) else 4
+                            gap = 2 if "prop" in (a["worldgen_tier"], b["worldgen_tier"]) else 5
                             self.assertFalse(overlaps(a["footprint_xz"], b["footprint_xz"], gap))
                         for b in buildings:
                             self.assertFalse(any(overlaps(b["footprint_xz"], s["bbox_xz"]) for s in segments.values()))

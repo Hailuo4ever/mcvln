@@ -119,6 +119,8 @@ python -m generation generate --library ../../dataset/.staging/custom_library --
 
 默认的 `--topology plaza_grid` 在中心广场四周布置街区，用方形外环连接四边。按主体建筑数 1–10、11–25、26–45、46–60 分别生成 1×1、2×2、3×3、4×4 街区。道路间距由模板占地估算，地块不足时同时扩大两个方向并重新排布。随机种子决定内部街道偏移、建筑选择和朝向。
 
+主体建筑占地之间默认至少留 5 格，道具与其他物体之间仍留 2 格。可用 `--building-gap 4` 恢复旧版间距。新地图在 `manifest.json` 的 `spec.building_gap` 中记录该值，旧地图缺少此字段时按 4 格核验。
+
 `plaza_grid` 和 `plaza_hub` 仅在广场中心实际放置建筑时生成中心环路。中心空置时，两条主路在原点交叉，建筑支路接到主路上。`plaza_grid` 的街区外环不受影响。
 
 要使用长街布局，显式指定 `--topology plaza_hub`。仍可选 `crossroads`（十字街）、`multi_cluster`（多聚落）。`auto` 保留旧版抽样范围。用 `--building-count` 设置主体建筑数，范围为 1 到 60，装饰物单独计数。要让脚本读取生成结果，可添加 `--json-stdout` 获取包含各产物路径的 JSON 回执。完整参数见 `python -m generation generate --help`。

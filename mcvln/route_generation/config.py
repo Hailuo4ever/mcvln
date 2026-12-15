@@ -30,8 +30,8 @@ class RouteConfig:
     # 路线生成参数
     num_routes: int = 10
     seed: int = 42
-    min_steps: int = 400
-    max_steps: int = 500
+    min_steps: int = 200
+    max_steps: int = 300
     min_anchors: int = 3
     max_anchors: int = 128
 

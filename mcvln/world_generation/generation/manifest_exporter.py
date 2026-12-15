@@ -16,7 +16,7 @@ def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn,
                                    dict(block=GRASS, y_range=[y, y])])
     if {b["district"] for b in buildings} == {"rural", "urban"}:
         world["district_layout"] = spec.district_layout
-    fields = ("building_count", "quota", "style", "surface_y", "road_block", "border_margin", "safe_lava")
+    fields = ("building_count", "building_gap", "quota", "style", "surface_y", "road_block", "border_margin", "safe_lava")
     manifest = dict(schema_version=1, minecraft_version="1.16.5", data_version=2586, seed=spec.seed,
                     library_jar_sha256=digest, topology=topology, theme=theme,
                     spec={k: getattr(spec, k) for k in fields}, world=world,

@@ -37,8 +37,9 @@ def _manifest(path):
     require((manifest["topology"] in TOPOLOGIES or saved_grid) and manifest["theme"] in THEMES,
             "invalid theme/topology")
     spec, world = manifest["spec"], manifest["world"]
-    require(spec.keys() == {"building_count", "quota", "style", "surface_y", "road_block", "border_margin",
-                            "safe_lava"}, "missing or unexpected spec fields")
+    require(spec.keys() - {"building_gap"} == {"building_count", "quota", "style", "surface_y",
+                                              "road_block", "border_margin", "safe_lava"},
+            "missing or unexpected spec fields")
     bounds = world["bounds"]
     lo, hi, size = bounds["min"], bounds["max"], bounds["size"]
     require(len(size) == 3 and all(n > 0 and n % 16 == 0 for n in size)
@@ -200,8 +201,10 @@ def _buildings(manifest, by_id, segments):
             require(max(low) + 2 * DISTRICT_SETBACK <= min(high), "district layout or clearance mismatch")
         else:
             require("district_layout" not in world, "unexpected layout on a single-district map")
+    building_gap = spec.get("building_gap", 4)  # Original manifests predate the field.
+    require(type(building_gap) is int and building_gap >= 4, "invalid building_gap")
     for a, b in combinations(buildings, 2):
-        gap = 2 if "prop" in (a["worldgen_tier"], b["worldgen_tier"]) else 4
+        gap = 2 if "prop" in (a["worldgen_tier"], b["worldgen_tier"]) else building_gap
         require(not overlaps(a["footprint_xz"], b["footprint_xz"], gap),
                 f"footprint spacing: {a['instance_id']} and {b['instance_id']}")
 

@@ -39,6 +39,7 @@ class WorldSpec:
     obstacle_density: float = 1.0
     obstacle_min_spacing: int = DEFAULT_SPACING
     obstacle_min_anchor_distance: int = DEFAULT_NODE_GAP
+    building_gap: int = 5
 
     def __post_init__(self):
         validate_settings(self.obstacle_mode, self.obstacle_density,
@@ -47,7 +48,8 @@ class WorldSpec:
         if self.seed is None:
             self.seed = secrets.randbits(63)
         for key, low, high in (("seed", -(2**63), 2**63 - 1), ("building_count", 1, 60),
-                               ("surface_y", 4, 200), ("border_margin", 8, None)):
+                               ("surface_y", 4, 200), ("border_margin", 8, None),
+                               ("building_gap", 4, None)):
             value = getattr(self, key)
             if type(value) is not int or value < low or (high is not None and value > high):
                 raise ValueError(f"invalid {key}: {value!r}")
@@ -84,6 +86,8 @@ class WorldSpec:
 
 def add_generate_args(parser):
     opts = parser.add_argument_group("世界生成参数")
+    opts.add_argument("--building-gap", type=int, default=argparse.SUPPRESS,
+                      help="主体建筑占地边界之间的最小间距，默认 5 格，旧版 4 格")
     opts.add_argument("--obstacle-mode", choices=MODES, default=argparse.SUPPRESS,
                       help="固定木板障碍，默认 none。bypass 侧绕，jump 跳跃，mixed 两者混合")
     opts.add_argument("--obstacle-density", type=float, default=argparse.SUPPRESS,
