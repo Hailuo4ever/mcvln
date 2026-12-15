@@ -45,6 +45,7 @@ from .events import build_scene_context, extract_events
 from .language import load_templates, render_variants
 from .obstacles import add_obstacle_hints, validate_obstacles
 from .return_to_start import add_return_cue
+from .planner import merge_straights
 from .validation import check_record, check_route
 
 
@@ -179,7 +180,7 @@ def _instruction_id(world_id: str, route_id: str, variant_id: int) -> str:
 
 def generate_from_data(
     manifest: Record, routes: RouteInput, config: InstructionConfig, *,
-    anchors: Any = None, templates: Optional[Record] = None,
+    anchors: Any = None, templates: Optional[Record] = None, legacy: bool = False,
 ) -> GenerationResult:
     """从内存数据生成全部指令，不写输出文件。
 
@@ -216,7 +217,7 @@ def generate_from_data(
             seen.add((world_id, route_id))
             check_route(route, anchor_records, scene)
             validate_obstacles(route, None, manifest)
-            events = extract_events(route, scene, anchors=anchor_records)
+            events = extract_events(route, scene, anchors=anchor_records, legacy=legacy)
             variants = render_variants(
                 events, library,
                 world_id=world_id,
@@ -231,6 +232,7 @@ def generate_from_data(
         record: Dict[str, Any] = {
             "world_id": world_id,
             "route_id": route_id,
+            "granularity": config.granularity,
         }
         for name in ("start_anchor_id", "goal_anchor_id", "num_steps"):
             if name in route:
@@ -238,13 +240,15 @@ def generate_from_data(
         record["events"] = [event.to_dict() for event in events]
         record["instructions"] = [
             {"instruction_id": _instruction_id(world_id, route_id, variant.variant_id),
-             **variant.to_dict()}
+               "granularity": config.granularity, **variant.to_dict()}
             for variant in variants
         ]
         try:
             if config.return_to_start:
                 add_return_cue(route, record)
             add_obstacle_hints(route, record, config)
+            if config.granularity == "decision":
+                merge_straights(route, record)
             check_record(route, record, config)
         except (KeyError, ValueError, IndexError, TypeError) as error:
             raise InstructionGenerationError(world_id, route_id, error) from error

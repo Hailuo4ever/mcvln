@@ -42,7 +42,7 @@ MINESTUDIO_GPU_RENDER=1 xvfb-run -a python -m mcvln.capture --map-dir dataset/.s
 python -m mcvln.dataset verify
 ```
 
-每条路线保存一份英文指令，`--variant-id` 默认选 0。每两个相邻特征点对应一句。句子的帧和动作区间左闭右开，转向期间保持当前句，开始下一段前进时切换。实际动作数比帧数少 1。
+每条路线保存一份英文指令，`--variant-id` 默认选 0。指令模块的 `--granularity anchor`（默认）按相邻特征点分句，`decision` 允许连续直行的 2～3 段合为一句。读取句子时以 `path_span` 为准。帧和动作区间左闭右开，转向期间保持当前句，开始下一段前进时切换。实际动作数比帧数少 1。不同粒度和新旧模板版本可在同一世界分别采集，分配独立的路线与指令编号，同一去程始终留在同一数据划分。
 
 ## 障碍与通过记录
 

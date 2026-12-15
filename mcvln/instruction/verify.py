@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .config import InstructionConfig
 from .generator import InstructionGenerationError, _read_json, generate_from_data
+from .language import load_templates
 
 
 def _compare(expected, actual, location):
@@ -49,11 +50,19 @@ def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
     # Do not take file names from an untrusted instruction document. Use the
     # paths already resolved for this map/batch, including any CLI overrides.
     replay = replace(config, seed=seed, num_variants=count, combine_probability=probability,
+                     granularity=settings.get("granularity", "anchor"),
                      obstacle_hint=settings.get("obstacle_hint", "off"),
                      hint_probability=settings.get("hint_probability", 0.5))
+    # The bundled v2 library keeps the v1 groups. Replay pre-granularity
+    # batches with those groups and the original event extraction rules.
+    legacy = "granularity" not in settings and saved.get("template_version") == "v1"
+    templates = load_templates(replay.templates_path)
+    if legacy and replay.templates_path == Path(__file__).with_name("templates.json").resolve():
+        templates.pop("edge_templates", None)
+        templates["template_version"] = "v1"
     try:
         result = generate_from_data(_read_json(replay.manifest_path), _read_json(replay.routes_path),
-                                    replay, anchors=anchors)
+                                    replay, anchors=anchors, templates=templates, legacy=legacy)
     except (InstructionGenerationError, KeyError, TypeError, IndexError) as exc:
         raise ValueError(f"Invalid source data: {exc}") from exc
 
@@ -64,6 +73,10 @@ def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
     if len(records) != result.num_routes:
         raise ValueError(f"Expected {result.num_routes} routes, found {len(records)}")
     for expected, actual in zip(result.routes, records):
+        if legacy:
+            expected.pop("granularity")
+            for variant in expected["instructions"]:
+                variant.pop("granularity")
         _compare(expected, actual, f"{expected['world_id']}/{expected['route_id']}")
     return dict(num_routes=result.num_routes, num_instructions=result.num_instructions,
                 seed=seed, output_path=str(Path(config.output_path)))

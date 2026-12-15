@@ -1,6 +1,22 @@
 # MC-VLN Instruction
 
-对路线生成器输出的每对相邻锚点生成一句英文导航指令。每个语言版本保留完整路线的 `text`，其中 `sentences[i]` 指导从 `anchor_ids[i]` 走到 `anchor_ids[i+1]`，包括到达该点时的转向或停止动作。57 个锚点对应 56 句。
+每条路线生成完整英文导航指令 `text`，`sentences` 记录每句话覆盖的路线与事件区间。
+
+## 指令粒度和地标
+
+默认 `--granularity anchor` 保留每两个相邻特征点一句。可选 `--granularity decision` 在去程将 2～3 个连续直行区间合为一句，要求有完整的 `edge_distances`、实际路线保持直行，并且各区间都有明确的直行节点。自然弯道、转向、障碍所在区间（即使关闭提示）、到达终点或折返点的最后一段均独立保留。无法安全合并时维持原分段。
+
+在仓库根目录运行。比较同一批次时用不同的输出目录，避免后一份文件覆盖前一份。
+
+```bash
+python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --granularity anchor --output-dir comparisons/anchor
+python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --granularity decision --output-dir comparisons/decision
+python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --output-dir comparisons/decision --verify-only
+```
+
+采集该对照版本时用 `--instructions-path comparisons/decision/instructions.json`。通常省略 `--output-dir` 即可沿用默认批次路径。两种粒度均可叠加障碍提示和原路返回，Python 入口为 `InstructionConfig(..., granularity="decision")`。复验使用保存的粒度。兼容此前按锚点分句、未记录粒度的 v1 文件。
+
+例如直行经过右侧农场和左侧农场，默认可生成 “Walk straight past the farm on your right. Continue straight past the farm on your left.”。选择 decision 时可合为 “Continue straight past the farm on your right, then past the one on your left.”。两种表述使用相同的路线坐标和事件。
 
 生成时自动核对路线、事件及全部语言版本。任一条失败会终止整批写入，保留原文件。
 本模块直接读取 `manifest.json` 和路线数据，无需再次读取可通行地图、体素数组或 Minecraft 存档。
@@ -15,7 +31,7 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --r
 
 对应的 Python 参数是 `InstructionConfig(..., return_to_start=True)`。结果单独写入所选批次的 `instructions/return_to_start.json`，保留普通的 `instructions/instructions.json` 和原始单程参考路线。此模式使用路线生成器提供的锚点和区间长度。
 
-去程仍按相邻特征点分句。最后一段引导到折返点，取消原先的停步要求。整个返程只给模型一句英文提示。
+去程使用选定的粒度。最后一段引导到折返点，取消原先的停步要求。整个返程只给模型一句英文提示。
 
 > Turn around and retrace your steps to the starting point, then stop.
 
@@ -48,6 +64,8 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --o
 | `__main__.py` | 提供 `python -m mcvln.instruction` 命令行入口。 |
 | `config.py` | 配置输入输出路径、随机种子、版本数和组合概率。 |
 | `events.py` | 关联道路、锚点和建筑，从完整路线提取导航事件。 |
+| `relations.py` | 按实际出口判断路形，根据行进方向和建筑占地确定左右。 |
+| `planner.py`、`intervals.py` | 选择可合并的直行区间，保留原始事件和路线下标。 |
 | `templates.json` | 保存固定模板 ID、英文句式、适用条件和槽位绑定。 |
 | `language.py` | 匹配相邻事件，选择模板并记录文本与事件的对应关系。 |
 | `obstacles.py` | 按路线选择提示开关，把绕行或跳跃动作并入原句并核对方向。 |
@@ -96,7 +114,8 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --n
 | `--obstacle-hint` | `off`（默认）、`on` 或 `mixed`，对应 Python 参数 `obstacle_hint`。 |
 | `--hint-probability` | `mixed` 模式下启用提示的路线抽样概率，默认 `0.5`，范围 `[0, 1]`，对应 Python 参数 `hint_probability`。 |
 | `--json-stdout` | 使用 JSON 输出成功回执。 |
-| `--verify-only` | 只读复核已保存的指令。使用文件内记录的种子、变体数和组合概率。 |
+| `--granularity` | `anchor`（默认）或 `decision`。 |
+| `--verify-only` | 只读复核已保存的指令。使用文件内记录的种子、粒度、变体数和组合概率。 |
 
 路径约定：`map_dir` 相对构造配置时的工作目录解析；其他显式相对路径均相对 `map_dir` 解析。
 默认模板始终取自包目录。所有生效路径在 `InstructionConfig` 中保存为绝对路径。
@@ -205,7 +224,7 @@ result.save()
 | 事件类型 | 含义 |
 | --- | --- |
 | `FOLLOW` | 沿道路前进，`metadata.position` 为 `start` 或 `continue`。 |
-| `JUNCTION` | 在真实路口选择 `left`、`right` 或 `straight`。 |
+| `JUNCTION` | 记录节点方向及 `slots.junction_kind`，含 `bend`、`crossroads`、`t_junction` 等。 |
 | `PASS_BUILDING` | 行进中经过建筑；起终点建筑不生成 PASS，每栋建筑最多一次。 |
 | `ARRIVE` | 到达终点，目标类别记录在 `metadata.goal_kind`。 |
 
@@ -213,7 +232,9 @@ result.save()
 点事件按路线下标排序；同下标依次为 JUNCTION、按建筑 ID 排列的 PASS、ARRIVE。
 FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和邻近范围，不仅依据距离。
 
-模板库共 **62 条、13 组**：原 core 42 条保持原文和 ID，另有 20 条非入口目标表达。
+路网信息充分时，合并重合出口后判断路形。两条垂直道路组成自然弯道，直行经过三岔口时可用 `slots.side_road` 描述支路所在侧。建筑左右用行进方向和占地计算。若仅有推算的入口、占地横跨两侧或恰在转角，省略左右。地标提供方位参照，未做遮挡检测或图像可辨性判定。
+
+模板库 v2 在 `edge_templates` 中增加弯道、支路、地标直行、地标转向及到达表述。原有 13 组事件模板保留如下。
 
 | 模板组 | 数量 |
 | --- | ---: |
@@ -231,9 +252,9 @@ FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和�
 
 ## 6. 分段与模板选择
 
-按 `edge_distances` 的累积步数切分区间，即使同名道路上两个锚点之间没有转向，也单独生成一句。缺少步数时，可根据有序 `anchor_ids` 及锚点的 `route_index` 或位置定位区间。相邻区间共享边界坐标，边界上的路口和建筑事件只归入到达该点的区间。
+按 `edge_distances` 的累积步数切分区间。默认 anchor 为每段生成一句，decision 在规划时检查可合并的连续区间。缺少步数时，anchor 可根据有序 `anchor_ids` 及锚点的 `route_index` 或位置定位区间。相邻区间共享边界坐标，边界上的路口和建筑事件只归入到达该点的区间。
 
-每个区间保留全部原始事件并标记从 0 开始的 `metadata.edge_index`。句子的 `event_ids` 和 `event_span` 覆盖这段中的全部事件。每句最多选择一个有具体称呼的沿途地标，优先使用靠近区间终点的地标，例如 “Turn left at the next intersection by the farm.”。不单独生成经过建筑的句子。生成阶段没有核验第一人称可见性。
+每个区间保留全部原始事件并标记从 0 开始的 `metadata.edge_index`。每个区间最多选取一个有具体称呼的沿途地标，优先使用靠近区间终点的地标，例如 “Turn left by the farm.”。地标和障碍按路径下标排序。合并后的 `STRAIGHT_RUN` 可以覆盖多个地标，`event_ids`、`event_span` 和 `path_span` 覆盖全部原始区间，`char_span` 以最终文本为准。
 
 基础种子、`world_id`、`route_id`、`variant_id` 共同派生局部随机状态，`variant_id` 从 `0` 开始。
 在相同输入、模板与实现下，可重放同一版本；其他路线的生成顺序和全局 random 状态不影响该路线结果。
@@ -257,6 +278,7 @@ FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和�
 | `num_routes`、`num_instructions` | 路线数和所有语言版本总数。 |
 | `routes[]` | `world_id`、`route_id`，以及原输入存在时的起终点 ID、`num_steps`。 |
 | `routes[].events[]` | 该路线的一份完整事件记录。 |
+| `routes[].granularity`、`routes[].instructions[].granularity` | 该路线和对应语言版本的指令粒度，旧文件缺省为 `anchor`。 |
 | `routes[].instructions[]` | 多个语言版本，各含 `instruction_id`、种子、版本编号、文本和句子记录。 |
 | `routes[].instructions[].sentences[]` | 模板 ID、组 ID、事件 ID、绑定槽位及文本/事件/路线区间。 |
 

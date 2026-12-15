@@ -5,6 +5,7 @@ from math import isfinite
 import re
 
 from .events import _anchor_lookup
+from .intervals import can_merge
 from .obstacles import check_obstacle_hints, route_hint
 from .return_to_start import RETURN_CUE, TASK
 
@@ -53,7 +54,7 @@ def check_route(route, anchors, scene):
                     raise ValueError(f"anchor {key} has no matching entrance on building {source}")
 
 
-def _check_events(path, events, returning):
+def check_events(path, events, returning):
     end = len(path) - 1
     expected = ["WAYPOINT", "RETURN_TO_START"] if returning else ["ARRIVE"]
     terminal = [e["type"] for e in events if e["type"] in ("ARRIVE", "WAYPOINT", "RETURN_TO_START")]
@@ -78,13 +79,58 @@ def _check_events(path, events, returning):
             # Decisions follow the signed road heading, not each one-block lane adjustment.
             angle = event["metadata"]["turn_angle_degrees"]
             direction = "straight" if abs(angle) <= 30 else "right" if angle > 0 else "left"
-            if not isfinite(angle) or event["slots"]["direction"] != direction:
+            if (not isfinite(angle) or event["slots"]["direction"] != direction
+                    or (event["slots"].get("junction_kind") == "bend" and direction == "straight")):
                 raise ValueError(f"{name}: direction disagrees with junction heading")
         cursor = stop
 
 
-def _check_sentences(variant, events, ends, returning):
+_TURN = re.compile(
+    r"\b(?:turn |take (?:a |the next )|make a (?=(?:left|right) turn\b)|"
+    r"follow the bend to the |follow the road as it bends |"
+    r"follow the road around the (?=(?:left|right) bend\b))(left|right)\b", re.I,
+)
+
+
+def _decision_ends(route, variant, events, ends):
+    """Consume whole reference edges, including a standalone return if present."""
+    if not ends:
+        raise ValueError("decision granularity requires anchor intervals")
+    stops = []
+    edge = start = 0
+    for sentence in variant["sentences"]:
+        first, stop = sentence["path_span"]
+        if first != start or edge >= len(ends):
+            raise ValueError("non-contiguous decision intervals")
+        merged = stop != ends[edge]
+        if merged:
+            if (not can_merge(route, events, start, stop)
+                    or sentence.get("group_id") != "STRAIGHT_RUN"
+                    or sentence.get("template_id") != "straight_run"
+                    or sentence.get("slots", {}).get("direction") != "straight"
+                    or not re.search(r"\bstraight\b", sentence["text"], re.I)
+                    or _TURN.search(sentence["text"])):
+                raise ValueError("invalid merge across anchor intervals")
+            edge = ends.index(stop, edge)
+        elif sentence.get("group_id") == "STRAIGHT_RUN" or sentence.get("template_id") == "straight_run":
+            raise ValueError("straight run must combine at least two intervals")
+        stops.append(stop)
+        edge += 1
+        start = stop
+    if edge != len(ends):
+        raise ValueError("incomplete decision intervals")
+    return stops
+
+
+def check_sentence_windows(route, variant, events, ends, returning):
+    """Validate text and event coverage and return the accepted sentence endpoints."""
     sentences = variant["sentences"]
+    granularity = variant.get("granularity", "anchor")
+    if granularity == "decision":
+        ends = _decision_ends(route, variant, events, ends)
+    elif (granularity != "anchor" or any(s.get("group_id") == "STRAIGHT_RUN"
+                                         or s.get("template_id") == "straight_run" for s in sentences)):
+        raise ValueError("invalid sentence granularity")
     if not sentences or variant["template_ids"] != [s["template_id"] for s in sentences]:
         raise ValueError("missing sentence or mismatched template_ids")
     if ends and len(sentences) != len(ends):
@@ -104,27 +150,32 @@ def _check_sentences(variant, events, ends, returning):
             raise ValueError(f"{name}: missing, repeated or out-of-order events")
         span = [window[0]["path_span"][0], window[-1]["path_span"][1]]
         if (sentence["path_span"] != span
+                or (granularity == "decision" and window[0]["type"] not in ("FOLLOW", "RETURN_TO_START"))
                 or (ends and span != [ends[index-1] if index else 0, ends[index]])):
             raise ValueError(f"{name}: path_span does not match events or anchors")
         for event in window:
             if event["type"] == "JUNCTION" and event["route_index"] == span[1]:
                 direction = event["slots"]["direction"]
-                # A bypass side cannot satisfy the junction turn requirement.
-                turn = rf"\b{direction}\b(?! of the wooden post)"
+                # A building on your left or a bypass on the left is not a left turn.
+                commands = _TURN.findall(text.lower())
                 if direction != "straight" and (sentence["slots"].get("direction") != direction
-                                                 or not re.search(turn, text, re.I)):
+                                                 or not commands or commands[-1] != direction):
                     raise ValueError(f"{name}: expected a {direction} turn")
         cursor = last
     if cursor != len(events) or variant["text"] != " ".join(s["text"] for s in sentences):
         raise ValueError("incomplete event coverage or inconsistent full text")
     if returning and (sentences[-1]["text"] != RETURN_CUE or variant["text"].count(RETURN_CUE) != 1):
         raise ValueError("expected exactly one final return cue")
+    return ends
 
 
 def check_record(route, record, config):
     events = record["events"]
+    granularity = record.get("granularity", "anchor")
+    if granularity != config.granularity:
+        raise ValueError("record granularity differs from config")
     returning = config.return_to_start
-    _check_events(route["path_world"], events, returning)
+    check_events(route["path_world"], events, returning)
     ends = list(accumulate(route.get("edge_distances", [])))
     if returning:
         n = len(route["path_world"]) - 1
@@ -142,7 +193,9 @@ def check_record(route, record, config):
                 or variant["variant_id"] != i or variant["seed"] != config.seed):
             raise ValueError(f"variant {i}: wrong world, route, variant ID or seed")
         try:
-            _check_sentences(variant, events, ends, returning)
+            if variant.get("granularity", "anchor") != granularity:
+                raise ValueError("inconsistent granularity across variants")
+            check_sentence_windows(route, variant, events, ends, returning)
             if variant.get("obstacle_hint") is not record.get("obstacle_hint"):
                 raise ValueError("Inconsistent obstacle_hint across variants")
             check_obstacle_hints(route, variant)

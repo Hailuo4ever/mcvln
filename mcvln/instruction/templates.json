@@ -1,8 +1,47 @@
 {
   "schema_version": 1,
-  "template_version": "v1",
+  "template_version": "v2",
   "language": "en",
-  "description": "MC-VLN Instruction 模板库：保留已约定的 core 模板，并补充现有事件中的非入口终点表达。",
+  "description": "按路形和地标选择分段指令，保留原有事件模板以复验历史指令。",
+  "edge_templates": {
+    "BEND": [
+      "Follow the bend to the {direction}{nearby}.",
+      "Follow the road as it bends {direction}{nearby}.",
+      "Follow the road around the {direction} bend{nearby}."
+    ],
+    "PAST_LANDMARK": [
+      "Continue straight past {landmark_ref}.",
+      "Go straight past {landmark_ref}.",
+      "Stay on the road and walk past {landmark_ref}.",
+      "Walk straight past {landmark_ref}."
+    ],
+    "TURN_BY": [
+      "Turn {direction} by {landmark_ref}.",
+      "Make a {direction} turn by {landmark_ref}.",
+      "Take a {direction} by {landmark_ref}."
+    ],
+    "STRAIGHT_ROAD": [
+      "Continue straight ahead.",
+      "Keep going straight.",
+      "Follow the road straight ahead."
+    ],
+    "SIDE_ROAD": [
+      "Continue straight past the side road on your {side_road}.",
+      "Keep going straight past the path on your {side_road}.",
+      "Stay on the road as a path branches off to your {side_road}."
+    ],
+    "KEEP_STRAIGHT": [
+      "Keep straight at the side road.",
+      "Stay on this road.",
+      "Continue straight ahead.",
+      "Go straight at the next junction."
+    ],
+    "ARRIVE_AT": [
+      "Stop at {goal_ref}.",
+      "Come to a stop at {goal_ref}.",
+      "Continue to {goal_ref} and stop there."
+    ]
+  },
   "slot_conventions": {
     "road_ref": "完整英文名词短语，例如 the road、the path；不额外添加冠词。",
     "junction_ref": "完整英文路口指称，例如 the next intersection；顺序词由事件决定。",

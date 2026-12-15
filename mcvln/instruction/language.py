@@ -235,8 +235,68 @@ def _check_probability(combine_probability: float) -> None:
         raise ValueError("combine_probability must be between 0 and 1.")
 
 
+def _road_feature(slots: Record, fallback: str) -> str:
+    """Use the approach-relative road shape without replacing a named goal."""
+    if fallback not in ("the intersection", "the next intersection", "the bend"):
+        return fallback
+    if slots.get("side_road"):
+        return "the next side road on your " + slots["side_road"]
+    return {"bend": "the next bend", "crossroads": "the next crossroads",
+            "t_junction": "the next T-junction"}.get(slots.get("junction_kind"), fallback)
+
+
+def _spatial_match(window, target, landmark, groups, patterns):
+    """A landmark at a decision locates it. An earlier one stays on the approach."""
+    facts = target["slots"]
+    slots = {}
+    if landmark and landmark["slots"]["building_ref"] not in ("the roadside decoration", "the meeting point"):
+        ref = landmark["slots"]["building_ref"]
+        if "side" in landmark["slots"]:
+            ref += " on your " + landmark["slots"]["side"]
+        if landmark["route_index"] < target["route_index"]:
+            slots.update(approach_ref=ref, approach_event_id=landmark["event_id"])
+        else:
+            slots.update(landmark_ref=ref, landmark_event_id=landmark["event_id"])
+    if target["type"] == "ARRIVE":
+        goal = facts.get("building_ref") or facts.get("goal_ref")
+        if not goal:
+            return None
+        if target["metadata"]["goal_kind"] == "building_entrance":
+            goal = "the entrance to " + goal
+        slots["goal_ref"] = _road_feature(facts, goal)
+        if "landmark_ref" in slots and facts.get("junction_kind"):
+            slots["goal_ref"] += " by " + slots["landmark_ref"]
+        group = "ARRIVE_AT"
+    else:
+        direction = slots["direction"] = facts["direction"]
+        if facts.get("junction_kind") == "bend":
+            group = "BEND"
+            slots["nearby"] = " by " + slots["landmark_ref"] if "landmark_ref" in slots else ""
+        elif "landmark_ref" in slots:
+            group = "PAST_LANDMARK" if direction == "straight" else "TURN_BY"
+        elif facts.get("junction_kind") == "straight" and direction == "straight":
+            # Two opposite exits can still carry a legacy intersection ID.
+            group = "STRAIGHT_ROAD"
+        elif direction == "straight" and facts.get("side_road"):
+            # Don't say "on your left" twice at the same approach. An
+            # opposite-side branch remains useful for locating the crossing.
+            same_side = "approach_ref" in slots and landmark["slots"].get("side") == facts["side_road"]
+            group = "KEEP_STRAIGHT" if same_side else "SIDE_ROAD"
+            slots["side_road"] = facts["side_road"]
+        else:
+            # Keep the ordinary direction templates (including custom wording).
+            actions, _ = _matching_groups([target], 0, groups)
+            if not actions:
+                return None
+            slots["junction_ref"] = _road_feature(facts, facts["junction_ref"])
+            return [replace(m, consume=len(window), slots={**m.slots, **slots}) for m in actions]
+    choices = tuple({"template_id": f"{group.lower()}_{i:03d}", "text": pattern}
+                    for i, pattern in enumerate(patterns[group], 1))
+    return [_GroupMatch(group, len(window), choices, slots)]
+
+
 def _edge_matches(
-    window: Sequence[Record], groups: Sequence[Tuple[str, Record]],
+    window: Sequence[Record], groups: Sequence[Tuple[str, Record]], patterns=None,
 ) -> List[_GroupMatch]:
     """把一条边归纳成行走和终点动作，保留原事件窗口供采集对齐。"""
     follow = window[0]
@@ -250,6 +310,12 @@ def _edge_matches(
     landmarks = [e for e in window if e["type"] == "PASS_BUILDING"
                  and e["slots"]["building_ref"] != "the building"]
     landmark = landmarks[-1] if landmarks else None
+    # A sparse edge may contain several mandatory maneuvers. Keep the full
+    # legacy renderer for that case instead of dropping an intermediate turn.
+    if patterns and target and not any(e["type"] == "JUNCTION" and e is not target for e in window):
+        matches = _spatial_match(window, target, landmark, groups, patterns)
+        if matches:
+            return matches
     # 正常路线在每个路口设锚点。兼容跨过中间路口的稀疏锚点路线，
     # 依次描述沿途动作，避免只保留末尾的路口或停止动作。
     road = follow["slots"]["road_ref"]
@@ -303,7 +369,7 @@ def _render_records(
             end = cursor + 1
             while end < len(events) and events[end].get("metadata", {}).get("edge_index") == edge:
                 end += 1
-            candidates = _edge_matches(events[cursor:end], groups)
+            candidates = _edge_matches(events[cursor:end], groups, templates.get("edge_templates"))
         else:
             # 兼容没有锚点区间的历史事件文件。
             singles, combinations = _matching_groups(events, cursor, groups)
@@ -317,6 +383,10 @@ def _render_records(
         match = candidates[0] if len(candidates) == 1 else rng.choice(candidates)
         template = cycles.draw(match)
         text = template["text"].format_map(match.slots).strip()
+        slots = dict(match.slots)
+        if "approach_ref" in slots:
+            slots["maneuver"] = text
+            text = "Go past " + slots["approach_ref"] + ", then " + text[:1].lower() + text[1:]
         window = events[cursor:cursor + match.consume]
         char_start = sentences[-1].char_span[1] + 1 if sentences else 0
 
@@ -330,7 +400,7 @@ def _render_records(
             path_span=(min(event["path_span"][0] for event in window),
                        max(event["path_span"][1] for event in window)),
             char_span=(char_start, char_start + len(text)),
-            slots=dict(match.slots),
+            slots=slots,
         ))
         cursor += match.consume
 

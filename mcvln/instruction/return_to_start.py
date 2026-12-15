@@ -26,6 +26,13 @@ def _task_fields(route):
 
 def _approach(arrival, last):
     """Name the waypoint without rendering any of the one-way STOP templates."""
+    if last["group_id"] == "ARRIVE_AT":
+        slots = dict(last["slots"])
+        text = "Continue to " + slots["goal_ref"] + "."
+        if "approach_ref" in slots:
+            slots["maneuver"] = text
+            text = "Go past " + slots["approach_ref"] + ", then continue to " + slots["goal_ref"] + "."
+        return text, slots
     target = arrival["slots"].get("building_ref") or arrival["slots"].get("goal_ref")
     if arrival["metadata"]["goal_kind"] == "building_entrance" and target:
         target = f"the entrance to {target}"

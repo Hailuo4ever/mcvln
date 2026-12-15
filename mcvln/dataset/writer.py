@@ -124,6 +124,12 @@ class DatasetWriter:
                 route["route_id"] == inst["route_id"], "Source world/route mismatch")
         # Global numbering must not collide when each input map starts at route_000001.
         identity = {k: route[k] for k in ("path_world", "anchor_ids", "edge_distances")}
+        if inst.get("template_version") == "v2":
+            identity["template_version"] = "v2"
+        # A different sentence partition needs its own instruction and timing.
+        # outbound_key still puts both versions in the same data split.
+        if inst.get("granularity", "anchor") == "decision":
+            identity["granularity"] = "decision"
         if route.get("obstacles"):
             # Distinct targets/prompts may share a centerline and split, but not a label.
             identity.update(obstacles=route["obstacles"], obstacle_hint=inst.get("obstacle_hint"))

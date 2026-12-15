@@ -54,8 +54,8 @@ class InstructionConfig:
     独立随机状态由后续语言生成模块根据这个基础种子派生。
 
     num_variants 是每条路线生成的英文版本数，默认 1，版本从 0 编号。
-    路线有锚点区间时每段固定生成一句。combine_probability 仅控制
-    缺少区间信息的旧数据中相邻事件的组合概率。
+    granularity 默认为 anchor，每个锚点区间一句。decision 可合并连续直行区间。
+    combine_probability 仅控制缺少区间信息的旧数据中相邻事件的组合概率。
     """
 
     map_dir: PathInput
@@ -69,6 +69,7 @@ class InstructionConfig:
     return_to_start: bool = False
     obstacle_hint: str = "off"
     hint_probability: float = 0.5
+    granularity: str = "anchor"
 
     def __post_init__(self) -> None:
         map_dir = Path(self.map_dir).expanduser().resolve()
@@ -90,6 +91,8 @@ class InstructionConfig:
             raise ValueError("obstacle_hint must be off, on or mixed")
         if type(self.hint_probability) not in (int, float) or not 0 <= self.hint_probability <= 1:
             raise ValueError("hint_probability must be between 0 and 1")
+        if self.granularity not in ("anchor", "decision"):
+            raise ValueError("granularity must be anchor or decision")
 
     @classmethod
     def from_map_dir(
@@ -132,6 +135,7 @@ class InstructionConfig:
             "seed": self.seed,
             "num_variants": self.num_variants,
             "combine_probability": self.combine_probability,
+            "granularity": self.granularity,
             **({"return_to_start": True} if self.return_to_start else {}),
             **({"obstacle_hint": self.obstacle_hint, "hint_probability": self.hint_probability}
                if self.obstacle_hint != "off" or self.hint_probability != 0.5 else {}),

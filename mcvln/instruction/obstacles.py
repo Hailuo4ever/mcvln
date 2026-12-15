@@ -48,6 +48,19 @@ def _with_actions(sentence, items, events):
     """Keep the road landmark on the correct side of the crossing in travel order."""
     text = sentence["text"]
     action = ", then ".join(_action(item) for item in items)
+    slots = sentence["slots"]
+    if "approach_event_id" in slots:
+        # Compare source events, independent of the English wording. A
+        # waypoint has already replaced its one-way stop instruction.
+        landmark = next(e for e in events if e["event_id"] == slots["approach_event_id"])
+        approach = "go past " + slots["approach_ref"]
+        if landmark["route_index"] < items[0]["path_index"]:
+            first, second = approach, action
+        else:
+            first, second = action, approach
+        end = slots["maneuver"]
+        return first[:1].upper() + first[1:] + ", " + second + ", then " + end[:1].lower() + end[1:]
+    # Older template libraries combine road and landmark in a single slot.
     road = sentence["slots"].get("road_ref", "")
     if " past " in road and road in text:
         window = events[slice(*sentence["event_span"])]

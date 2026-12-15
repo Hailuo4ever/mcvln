@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from itertools import accumulate
 import json
 import math
 from pathlib import Path
@@ -131,6 +132,7 @@ def load_sample(root, episode_id):
 
 
 def _check_labels(route, inst, timing, n):
+    from ..instruction.validation import check_events, check_sentence_windows
     events, sentences = timing["events"], inst["sentences"]
     distances = route["edge_distances"]
     require(len(distances) == len(route["anchor_ids"])-1 > 0, "Inconsistent edge count")
@@ -155,11 +157,19 @@ def _check_labels(route, inst, timing, n):
     else:
         require(inst.get("task") != "return_to_start" and all(e["type"] != "RETURN_TO_START" for e in events),
                 "Return instruction on a one-way route")
-    require(len(timing["sentences"]) == len(sentences) == len(distances), "Wrong sentence count")
+    ends = list(accumulate(distances))
+    # Old captures contain one label per anchor interval but may lack full
+    # event metadata. New labels also carry their granularity and template IDs.
+    if "granularity" in inst:
+        require(inst["granularity"] in ("anchor", "decision"), "Unknown instruction granularity")
+        path = route["path_world"]
+        check_events(path[:turn+1] if turn is not None else path, events, turn is not None)
+        ends = check_sentence_windows(route, inst, events, ends, turn is not None)
+    require(len(timing["sentences"]) == len(sentences) == len(ends), "Wrong sentence count")
     require(inst["text"] == " ".join(s["text"] for s in sentences), "Instruction text mismatch")
     path = event = frame = 0
     for i, (s, label) in enumerate(zip(sentences, timing["sentences"])):
-        stop = path + distances[i]
+        stop = ends[i]
         a, b = s["event_span"]
         require(event == a < b <= len(events) and s["event_ids"] == [e["event_id"] for e in events[a:b]]
                 and s["path_span"] == [path, stop] and s["text"] == inst["text"][slice(*s["char_span"])],

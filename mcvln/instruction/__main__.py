@@ -81,7 +81,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--combine-probability", type=_probability, default=0.5,
-        help="Legacy routes without anchor intervals only. Anchored routes always use one sentence per edge.",
+        help="Combination probability for legacy routes without anchor intervals only.",
+    )
+    parser.add_argument(
+        "--granularity", choices=("anchor", "decision"), default="anchor",
+        help="Use one sentence per anchor interval or combine consecutive straight intervals.",
     )
     parser.add_argument(
         "--obstacle-hint", choices=("off", "on", "mixed"), default="off",
@@ -97,7 +101,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--verify-only", action="store_true",
-        help="Verify the saved file using its original seed and variant settings. Do not write files.",
+        help="Verify the saved file using its original seed, variants and granularity. Do not write files.",
     )
     parser.add_argument(
         "--json-stdout", action="store_true",
@@ -122,6 +126,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return_to_start=args.return_to_start,
             obstacle_hint=args.obstacle_hint,
             hint_probability=args.hint_probability,
+            granularity=args.granularity,
         )
         if args.verify_only:
             receipt = verify_instructions(config)
