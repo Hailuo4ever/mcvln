@@ -274,7 +274,7 @@ def _find_lot(s, facing, sign, pick, anchor, setback, reach, reserved, buildings
         # Start at the original street junction, then scan outward past occupied lots.
         candidates = range(s.pivot, s.pivot + sign * reach, sign)
     else:
-        candidates = sorted(range(s.lo, s.hi + 1), key=lambda q: abs(q - (s.lo+s.hi)//2))
+        candidates = sorted(range(s.lo, s.hi + 1), key=lambda q: min(q - s.lo, s.hi - q))
     for q in candidates:
         x, z = (q - offset, near) if along == 0 else (near, q - offset)
         box = {"min": [x, z], "max": [x + sx - 1, z + sz - 1]}
@@ -379,7 +379,7 @@ def _place(spec, topology, picks, rng, grid=None):
     mode = spec.district_layout if mixed else None
     for index, (pick, group, limits) in enumerate(_frontages(remaining, streets, groups, grid, mode, buildings)):
         entries, primary = local_entrances(pick)
-        setback = rng.randint(2, 3) if pick.prop else rng.randint(4, 7)
+        setback = rng.randint(2, 3) if pick.prop else rng.randint(3, 4)
         tid = pick.record["template_id"]
         lanes = _lanes(streets, group, ring_count, index < 8, tid, loads, directions, rng, radius)
         for lane in lanes:
