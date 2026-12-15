@@ -21,6 +21,22 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --r
 
 例如去程 441 步、31 个区间，往返共 882 步、32 句。记录的 `task` 为 `return_to_start`，`turnaround_index` 是折返点的路径下标，`turnaround_anchor_id` 为原目标。折返点对应 WAYPOINT 事件，最后一句对应 RETURN_TO_START，覆盖闭区间 [441, 882]。评测时向模型提供所选版本的 `text` 和观测，参考坐标、事件及对齐信息仅用于采集或评测。
 
+## 障碍提示
+
+世界生成时固定木柱和矮木障碍，路线生成时记录绕行方向和跳跃位置。指令模块只控制是否把动作告诉模型。
+
+```bash
+python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --obstacle-hint mixed --hint-probability 0.5
+```
+
+`off` 沿用普通导航文本。`on` 提示沿途的全部障碍。`mixed` 根据 `seed`、`world_id` 和 `route_id` 按路线抽样，同一条路线的所有语言版本共享开关。概率 0.5 表示每条路线有一半机会开启，小批次中实际数量会波动。经过障碍的路线记录及其每个语言版本都保存布尔值 `obstacle_hint`。
+
+提示合入相邻特征点之间的原句，按行进顺序描述地标、障碍和路口动作。例如从木柱左侧经过，随后在下一个路口右转。
+
+> Pass to the left of the wooden post, then turn right at the next intersection.
+
+左右以接近木柱时的行进方向为准。路线指定 `either` 时只提示绕过木柱，不透露参考路线选择的侧别。遇到矮木障碍则提示跳过。开启 `--return-to-start` 后，去程最后一段仍可提示障碍，折返点不停步。返程执行参考沿同一侧原路返回，左右随朝向反转，英文只保留原有的一句返程指令。
+
 ## 1. 放置位置与运行环境
 
 模块位于 `mcvln/instruction/`，仅使用 Python 标准库。以下命令从仓库根目录运行，沿用上游的 `mcvln` 环境。
@@ -34,6 +50,7 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --r
 | `events.py` | 关联道路、锚点和建筑，从完整路线提取导航事件。 |
 | `templates.json` | 保存固定模板 ID、英文句式、适用条件和槽位绑定。 |
 | `language.py` | 匹配相邻事件，选择模板并记录文本与事件的对应关系。 |
+| `obstacles.py` | 按路线选择提示开关，把绕行或跳跃动作并入原句并核对方向。 |
 | `generator.py` | 读取输入、组织批量生成、汇总结果并保存。 |
 | `validation.py`、`verify.py` | 生成时逐条检查一致性，并支持只读复验已保存的文件。 |
 | `README.md` | 说明接口、数据格式和调用方式。 |
@@ -76,6 +93,8 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --n
 | `--seed` | 省略时生成并记录一个实际基础种子；`0` 是有效种子。 |
 | `--num-variants` | 默认 `1`，每条路线生成的版本数，至少为 `1`。 |
 | `--combine-probability` | 仅无锚点区间的旧数据使用，默认 `0.5`，范围 `[0, 1]`。 |
+| `--obstacle-hint` | `off`（默认）、`on` 或 `mixed`，对应 Python 参数 `obstacle_hint`。 |
+| `--hint-probability` | `mixed` 模式下启用提示的路线抽样概率，默认 `0.5`，范围 `[0, 1]`，对应 Python 参数 `hint_probability`。 |
 | `--json-stdout` | 使用 JSON 输出成功回执。 |
 | `--verify-only` | 只读复核已保存的指令。使用文件内记录的种子、变体数和组合概率。 |
 

@@ -67,6 +67,12 @@ class ChatClientTests(unittest.TestCase):
         self.assertNotIn("Authorization", self.conn.request.call_args.kwargs["headers"])
         self.assertEqual(result["usage"], dict(prompt_tokens=0, completion_tokens=0))
 
+    def test_jump_forward_history_and_reply(self):
+        self.assertIn("jump_forward", client.PROMPT)
+        self.response.read.return_value = answer('{"action":"jump_forward","ticks":25}')
+        result = self.api.exchange(JOB | dict(history=[dict(action="jump_forward", ticks=1)]))
+        self.assertEqual((result["action"], result["ticks"]), ("jump_forward", 25))
+
     def test_configuration(self):
         for url in (URL+"?", URL+"?key=private", URL+"#", URL+"#path", URL+"s",
                     URL.replace("https", "http"), URL.replace("https", "file"),
@@ -96,6 +102,7 @@ class ChatClientTests(unittest.TestCase):
                     answer('{"action":"stop","ticks":0,"ticks":1}'),
                     answer('{"action":"stop","ticks":false}'), answer('{"action":"right","ticks":10}'),
                     answer('{"action":"forward","ticks":0}'), answer('{"action":"stop","ticks":0,"why":1}'),
+                    answer('{"action":"jump_forward","ticks":0}'), answer('{"action":"jump_forward","ticks":26}'),
                     answer(usage=[]), answer(usage={"prompt_tokens": -1}),
                     answer(usage={"completion_tokens": True})):
             self.response.read.return_value = raw

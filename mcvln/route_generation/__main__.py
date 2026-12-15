@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from . import RouteConfig, generate_routes
+from .config import BYPASS_SIDES, OBSTACLE_KINDS
 
 
 def main():
@@ -15,6 +16,11 @@ def main():
     parser.add_argument("--max-local-detour", type=float, help="普通导航局部绕行比上限，默认 1.3")
     for field in ("num_routes", "seed", "min_steps", "max_steps", "min_anchors", "max_anchors"):
         parser.add_argument("--" + field.replace("_", "-"), type=int)
+    parser.add_argument("--min-obstacles", type=int, help="每条去程至少经过多少个障碍，默认 0")
+    parser.add_argument("--max-obstacles", type=int, help="每条去程最多经过多少个障碍，默认不限")
+    parser.add_argument("--required-obstacles", nargs="+", choices=OBSTACLE_KINDS,
+                        help="每条去程必须经过的障碍类型，每种至少一个")
+    parser.add_argument("--bypass-side", choices=BYPASS_SIDES, help="绕行方向，默认 either")
     args = vars(parser.parse_args())
     directory = args.pop("map_dir")
     options = {key: value for key, value in args.items() if value is not None}

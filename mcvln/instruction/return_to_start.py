@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from .obstacles import mirror_obstacles
+
 
 TASK = "return_to_start"
 RETURN_CUE = "Turn around and retrace your steps to the starting point, then stop."
@@ -86,4 +88,6 @@ def return_route(route, record):
     for key in ("edge_distances", "road_segment_ids"):
         if key in route:
             result[key] = list(route[key]) + list(reversed(route[key]))
+    if route.get("obstacles"):
+        result["obstacles"] = mirror_obstacles(route["obstacles"], fields["turnaround_index"])
     return result

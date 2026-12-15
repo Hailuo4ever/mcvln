@@ -21,6 +21,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .config import CaptureConfig
 from .models import Pose
+from .obstacles import motion_targets, relative
 
 
 __all__ = ["FollowDecision", "RouteFollower"]
@@ -68,13 +69,14 @@ class RouteFollower:
 
     到点采用 XZ 半径与独立高度容差。对已越过的当前路点，只有当前线段的
     投影进度 >= 1、横向距离和高度都在容差内才推进，避免越点后反复倒退。
-    不向未来路点做 lookahead，也不对原路线做平滑或格心偏移。
+    仅在已标记的障碍附近调整执行目标，保持原路线的点数和索引。
 
     done 后 target_index 保持最后一路点的合法下标。distance_to_target 为
     实际三维距离，达到容差或越点终止时不强制写成 0。
     """
 
-    def __init__(self, path_world: Iterable[Sequence[float]], config: CaptureConfig) -> None:
+    def __init__(self, path_world: Iterable[Sequence[float]], config: CaptureConfig,
+                 obstacles: Iterable[Mapping[str, Any]] = ()) -> None:
         self.path_world: Tuple[Point3, ...] = tuple(
             tuple(float(value) for value in point) for point in path_world
         )
@@ -82,6 +84,9 @@ class RouteFollower:
             raise ValueError("path_world must contain at least one point.")
         if any(len(point) != 3 for point in self.path_world):
             raise ValueError("Each path_world point must contain [x, y, z].")
+        self.reference_path = self.path_world
+        self.path_world, self._jump_at = motion_targets(self.reference_path, obstacles)
+        self._jumped = set()
         self.config = config
         self._route_index = -1
         self._arrivals: List[Optional[int]] = [None] * len(self.path_world)
@@ -106,7 +111,7 @@ class RouteFollower:
 
     def _arrival_mode(self, pose: Pose, index: int) -> Optional[str]:
         target = self.path_world[index]
-        if abs(pose.y - target[1]) > self.config.height_tolerance + _EPS:
+        if index not in self._jump_at and abs(pose.y - target[1]) > self.config.height_tolerance + _EPS:
             return None
         if hypot(pose.x - target[0], pose.z - target[2]) <= self.config.arrival_radius + _EPS:
             return "radius"
@@ -167,6 +172,14 @@ class RouteFollower:
 
         horizontal_distance = hypot(dx, dz)
         desired_yaw = degrees(atan2(-dx, dz)) if horizontal_distance > _EPS else pose.yaw
+        obstacle = self._jump_at.get(target_index)
+        if obstacle:
+            along, lateral = relative(obstacle, pose.position)
+            if -2.65 <= along <= 2 and abs(lateral) <= .2:
+                # Align before takeoff. Chasing sub-block lateral errors in
+                # mid-air costs a forward tick and can stop us at the wall.
+                ax, az = obstacle["direction"]
+                desired_yaw = degrees(atan2(-ax, az))
         yaw_error = _wrap_yaw(desired_yaw - pose.yaw)
         pitch_error = self.config.initial_pitch - pose.pitch
         camera = [
@@ -175,10 +188,16 @@ class RouteFollower:
         ]
         # XZ 已重合而高度尚未满足时保持位置，等待环境的垂直运动。
         moving = horizontal_distance > _EPS and abs(yaw_error) <= self.config.yaw_tolerance
+        action = {"forward": int(moving), "camera": camera}
         if moving:
             self._record_departure(frame_id)
+            if obstacle and obstacle["path_index"] not in self._jumped:
+                # A single pulse at walking speed. The return has its own index.
+                if -1.65 <= along < 0:
+                    action["jump"] = 1
+                    self._jumped.add(obstacle["path_index"])
         return FollowDecision(
-            {"forward": int(moving), "camera": camera}, False,
+            action, False,
             self._route_index, target_index, "move" if moving else "turn", distance,
         )
 
@@ -219,13 +238,16 @@ class RouteFollower:
                     span, complete = [arrival, frame_count], route_complete
             points.append({
                 "route_index": index,
-                "world_pos": list(position),
+                "world_pos": list(self.reference_path[index]),
                 "arrival_frame": arrival,
                 "departure_frame": departure,
                 "arrival_mode": self._arrival_modes[index] if arrival is not None else None,
                 "frame_span": span,
                 "complete": complete,
             })
+
+            if position != self.reference_path[index]:
+                points[-1]["motion_target"] = list(position)
 
         event_records = []
         for event in events or ():

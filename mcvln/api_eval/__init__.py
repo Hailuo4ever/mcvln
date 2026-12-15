@@ -1,6 +1,6 @@
 """MC-VLN visual navigation with direct or streamed model decisions."""
 
-TICKS = {"forward": (1, 25), "left": (1, 9), "right": (1, 9), "stop": (0, 0)}
+TICKS = {"forward": (1, 25), "jump_forward": (1, 25), "left": (1, 9), "right": (1, 9), "stop": (0, 0)}
 
 
 def validate_action(action, ticks):

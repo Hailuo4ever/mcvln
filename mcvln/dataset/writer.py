@@ -123,7 +123,11 @@ class DatasetWriter:
         require(source_id == route["world_id"] == inst["world_id"] and
                 route["route_id"] == inst["route_id"], "Source world/route mismatch")
         # Global numbering must not collide when each input map starts at route_000001.
-        key = (wid, _fingerprint({k: route[k] for k in ("path_world", "anchor_ids", "edge_distances")}))
+        identity = {k: route[k] for k in ("path_world", "anchor_ids", "edge_distances")}
+        if route.get("obstacles"):
+            # Distinct targets/prompts may share a centerline and split, but not a label.
+            identity.update(obstacles=route["obstacles"], obstacle_hint=inst.get("obstacle_hint"))
+        key = (wid, _fingerprint(identity))
         new_route = key not in self.routes
         seq = len(self.routes)+1 if new_route else self.routes[key]
         rid, iid = f"route_{seq:06d}", f"instruction_{seq:06d}"
@@ -131,7 +135,7 @@ class DatasetWriter:
         path = dict(route, world_id=wid, route_id=rid)
         label = dict(inst, world_id=wid, route_id=rid, instruction_id=iid)
         if new_route:
-            checks.check_path(walk, path)
+            checks.check_path(walk, path, read(self.root / "worlds" / wid / "manifest.json"))
             self.outbound[rid] = checks.outbound_key(path)
             dest.mkdir()
             _dump(dest / "route.json", path)

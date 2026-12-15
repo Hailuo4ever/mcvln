@@ -15,6 +15,7 @@ from PIL import Image
 
 from . import validate_action
 from ..capture import CaptureConfig, Observation, Pose, RouteFollower, create_backend
+from ..capture.obstacles import check_crossings
 from ..dataset import load_sample
 
 STOP_RADIUS = 0.75
@@ -122,12 +123,15 @@ def initial_observation(sample, replay, stack):
 
 def record(stream, obs, decision):
     action = obs.executed_action
+    jump = int(action.get("jump", 0)) if action is not None else None
     stream.write(line(dict(step=decision, sim_step=obs.sim_step, pose=obs.pose.to_dict(),
                            forward=int(action["forward"]) if action is not None else None,
+                           jump=jump,
                            camera=list(map(float, action["camera"])) if action is not None else None,
                            terminated=obs.terminated, truncated=obs.truncated)))
     if obs.terminated or obs.truncated:
         raise RuntimeError("Environment ended unexpectedly")
+    return jump
 
 
 def rollout(args, decide):
@@ -136,7 +140,7 @@ def rollout(args, decide):
     path = route["path_world"]
     is_return = route.get("task") == "return_to_start"
     turnaround = path[route["turnaround_index"]] if is_return else None
-    reached = False if is_return else None
+    turnaround_frame = None
     history = []
     tokens = dict.fromkeys(TOKEN_KEYS, 0)
     ending = "budget"
@@ -145,6 +149,8 @@ def rollout(args, decide):
         decisions = stack.enter_context((args.out / "decisions.jsonl").open("x", encoding="utf-8", buffering=1))
         backend, obs = initial_observation(sample, args.replay, stack)
         record(trace, obs, 0)
+        positions = [obs.pose.position]
+        jumps = []
         for step in range(1, args.max_calls + 1):
             frame = args.out / f"step_{step:06d}.jpg"
             save_image(obs, frame)
@@ -160,24 +166,38 @@ def rollout(args, decide):
             if args.replay or action == "stop":
                 ending = "replay" if args.replay else "stop"
                 break
-            dyaw = {"left": -10.0, "right": 10.0, "forward": 0.0}[action]
-            for _ in range(ticks):
-                obs = backend.step({"forward": int(action == "forward"), "camera": [0.0, dyaw]})
+            dyaw = {"left": -10.0, "right": 10.0}.get(action, 0.0)
+            forward = int(action in ("forward", "jump_forward"))
+            for tick in range(ticks):
+                controls = {"forward": forward, "camera": [0.0, dyaw]}
+                if action == "jump_forward":
+                    controls["jump"] = int(tick == 0)
+                obs = backend.step(controls)
                 if obs.executed_action is None:
                     raise RuntimeError("Missing executed action")
-                record(trace, obs, step)
-                if is_return and math.dist(obs.pose.position, turnaround) <= STOP_RADIUS:
-                    reached = True
+                jump = record(trace, obs, step)
+                positions.append(obs.pose.position)
+                jumps.append(jump)
+                if is_return and turnaround_frame is None and math.dist(obs.pose.position, turnaround) <= STOP_RADIUS:
+                    turnaround_frame = len(positions) - 1
             history.append(dict(action=action, ticks=ticks))
         save_image(obs, args.out / "final.jpg")
 
     distance = math.dist(obs.pose.position, path[-1])
     scored = not args.mock and args.max_calls > 1
+    reached = (turnaround_frame is not None) if is_return else None
     success = ending == "stop" and distance <= STOP_RADIUS and (not is_return or reached)
-    return dict(episode=args.episode, model=args.model, mock=args.mock, replay=args.replay,
-                max_calls=args.max_calls, calls=step, sim_steps=obs.sim_step, usage=tokens,
-                stop_radius=STOP_RADIUS, final_distance=distance, turnaround_reached=reached,
-                ending=ending, scored=scored, success=success if scored else None, out=str(args.out))
+    summary = dict(episode=args.episode, model=args.model, mock=args.mock, replay=args.replay,
+                   max_calls=args.max_calls, calls=step, sim_steps=obs.sim_step, usage=tokens,
+                   stop_radius=STOP_RADIUS, final_distance=distance, turnaround_reached=reached,
+                   ending=ending, scored=scored, out=str(args.out))
+    if route.get("obstacles"):
+        passages = check_crossings(route, positions, jumps, hinted=sample["instruction"]["obstacle_hint"],
+                                   turnaround=turnaround_frame)
+        summary["obstacle_passages"] = passages
+        success = success and all(p["passed"] for p in passages)
+    summary["success"] = success if scored else None
+    return summary
 
 
 def _evaluate(args, decide):

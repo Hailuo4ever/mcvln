@@ -16,9 +16,11 @@ from . import validate_action
 
 PROMPT = """Navigate in Minecraft using the current first-person image, the navigation instruction
 and your previous actions. Choose exactly one next action. forward moves about 0.2 blocks
-per tick (1 to 25 ticks). left and right turn in place 10 degrees per tick (1 to 9 ticks).
+per tick (1 to 25 ticks). jump_forward moves forward for 1 to 25 ticks and presses jump
+only on the first tick. left and right turn in place 10 degrees per tick (1 to 9 ticks).
 Use stop with 0 ticks when you reach the destination. Return only a JSON object with
-action ("forward", "left", "right" or "stop") and integer ticks, e.g. {"action":"forward","ticks":5}."""
+action ("forward", "jump_forward", "left", "right" or "stop") and integer ticks,
+e.g. {"action":"forward","ticks":5}."""
 _FIELDS = {"id", "step", "model", "instruction", "history", "jpeg"}
 _RESPONSE_LIMIT = 1024 * 1024
 

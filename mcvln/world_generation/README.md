@@ -28,6 +28,26 @@ python -m generation generate --seed 100 --topology multi_cluster --output-dir .
 | `voxels.npz` | 方块网格、原点和调色板。网格按 `(X, Y, Z)` 排列，供 `walkable_map` 扫描地面、脚部和头部空间。 |
 | `manifest.json` | 出生点、世界边界、建筑位置与朝向、入口坐标和路网。`walkable_map` 读取导航高度与路面信息，`route_generation` 读取世界边界、建筑入口与道路拓扑。 |
 
+### 生成有固定障碍的地图
+
+默认的 `--obstacle-mode none` 保留原地图布局和清单格式。选择其他模式后，生成器在三格宽主路的直线路段中点放置橡木板。障碍随世界保存，同一世界里的所有路线共享这些方块。绕行方向和是否在指令里提示障碍由后续模块决定。
+
+```shell
+python -m generation generate --seed 42 --obstacle-mode mixed --output-dir ../../dataset/.staging/maps/map_42_mixed
+python -m generation verify-map --map-dir ../../dataset/.staging/maps/map_42_mixed --json-stdout
+```
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `--obstacle-mode` | `none` | `bypass` 在路中央叠两格，左右各留一格通行。`jump` 沿道路横向铺满三格，高一格。`mixed` 交替放置两种障碍。 |
+| `--obstacle-density` | `1.0` | 对满足间距的候选点，按此比例选取并向上取整，范围为 (0, 1]。混合模式至少选两处，其余有障碍模式至少选一处。 |
+| `--obstacle-min-spacing` | `20` | 障碍中心之间的最小直线距离，至少 15 格。 |
+| `--obstacle-min-anchor-distance` | `11` | 障碍中心到任一道路节点的最小直线距离，至少 9 格。 |
+
+每段路至多一处障碍，沿路前后各留七格净空。优先选择内部主路，场地不足会尝试外环。候选点仍不足时会报错，可增加建筑数或适当调低间距。上例在内置模板库中生成 10 处绕行和 10 处跳跃障碍。
+
+有障碍时，`manifest.json` 的 `road_network.obstacles` 记录每处障碍的 ID、路段、轴向、中心坐标、类型、材料和全部方块坐标。`verify-map` 检查这些记录与真实体素和世界存档是否一致。二维可通行地图会把每个被占用的位置标为不可步行，跳跃由路线模块单独处理。
+
 ## 从地图生成长路线
 
 | 模块 | 输入 | 默认输出（采集前均相对地图目录） |

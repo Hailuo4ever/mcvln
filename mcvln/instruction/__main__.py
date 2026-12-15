@@ -84,6 +84,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Legacy routes without anchor intervals only. Anchored routes always use one sentence per edge.",
     )
     parser.add_argument(
+        "--obstacle-hint", choices=("off", "on", "mixed"), default="off",
+        help="Mention jumps and bypasses on no routes, all routes, or a seeded sample of routes.",
+    )
+    parser.add_argument(
+        "--hint-probability", type=_probability, default=0.5,
+        help="Probability that a route gets obstacle cues with --obstacle-hint mixed.",
+    )
+    parser.add_argument(
         "--return-to-start", action="store_true",
         help="Add a single cue to retrace the outbound route. Write instructions/return_to_start.json.",
     )
@@ -112,6 +120,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             num_variants=args.num_variants,
             combine_probability=args.combine_probability,
             return_to_start=args.return_to_start,
+            obstacle_hint=args.obstacle_hint,
+            hint_probability=args.hint_probability,
         )
         if args.verify_only:
             receipt = verify_instructions(config)

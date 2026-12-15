@@ -6,6 +6,10 @@ import math
 from pathlib import Path
 
 
+OBSTACLE_KINDS = ("bypass", "jump")
+BYPASS_SIDES = ("left", "right", "either", "random")
+
+
 @dataclass
 class RouteConfig:
     """长距离路线生成参数。
@@ -45,6 +49,10 @@ class RouteConfig:
     route_mode: str = "normal"
     min_turn_gap: int = 8
     max_local_detour: float = 1.3
+    min_obstacles: int = 0
+    max_obstacles: int | None = None
+    required_obstacles: tuple[str, ...] = ()
+    bypass_side: str = "either"
 
     @classmethod
     def from_map_dir(cls, map_dir: str | Path, **options):
@@ -123,3 +131,15 @@ class RouteConfig:
         if (type(self.max_local_detour) not in (int, float)
                 or not math.isfinite(self.max_local_detour) or self.max_local_detour < 1):
             raise ValueError("max_local_detour must be a finite number >= 1")
+        if type(self.min_obstacles) is not int or self.min_obstacles < 0:
+            raise ValueError("min_obstacles must be a non-negative integer")
+        if (not isinstance(self.required_obstacles, (list, tuple))
+                or any(kind not in OBSTACLE_KINDS for kind in self.required_obstacles)):
+            raise ValueError("required_obstacles must contain only bypass and jump")
+        self.required_obstacles = tuple(dict.fromkeys(self.required_obstacles))
+        if self.max_obstacles is not None and (
+                type(self.max_obstacles) is not int
+                or self.max_obstacles < max(self.min_obstacles, len(self.required_obstacles))):
+            raise ValueError("max_obstacles is incompatible with min_obstacles or required_obstacles")
+        if self.bypass_side not in BYPASS_SIDES:
+            raise ValueError("invalid bypass_side")

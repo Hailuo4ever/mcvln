@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from utils.config import DEFAULT_OUTPUT
+from obstacles import MODES, DEFAULT_NODE_GAP, DEFAULT_SPACING, validate_settings
 from .block_registry import blocks_motion
 from .rotator import FORBIDDEN, format_block_state, parse_block_state
 
@@ -34,8 +35,14 @@ class WorldSpec:
     safe_lava: bool = False
     overwrite: bool = False
     district_layout: str = "auto"
+    obstacle_mode: str = "none"
+    obstacle_density: float = 1.0
+    obstacle_min_spacing: int = DEFAULT_SPACING
+    obstacle_min_anchor_distance: int = DEFAULT_NODE_GAP
 
     def __post_init__(self):
+        validate_settings(self.obstacle_mode, self.obstacle_density,
+                          self.obstacle_min_spacing, self.obstacle_min_anchor_distance)
         self.library = Path(self.library).resolve()
         if self.seed is None:
             self.seed = secrets.randbits(63)
@@ -77,6 +84,14 @@ class WorldSpec:
 
 def add_generate_args(parser):
     opts = parser.add_argument_group("世界生成参数")
+    opts.add_argument("--obstacle-mode", choices=MODES, default=argparse.SUPPRESS,
+                      help="固定木板障碍，默认 none。bypass 侧绕，jump 跳跃，mixed 两者混合")
+    opts.add_argument("--obstacle-density", type=float, default=argparse.SUPPRESS,
+                      help="适格候选道路的放置比例，取值 (0, 1]，默认 1")
+    opts.add_argument("--obstacle-min-spacing", type=int, default=argparse.SUPPRESS,
+                      help="障碍中心之间的最小格数，默认 20，至少 15")
+    opts.add_argument("--obstacle-min-anchor-distance", type=int, default=argparse.SUPPRESS,
+                      help="障碍中心与任一道路节点的最小格数，默认 11，至少 9")
     opts.add_argument("--district-layout", choices=("auto", *DISTRICT_LAYOUTS), default=argparse.SUPPRESS,
                       help="城乡相对位置，默认按种子随机选择")
     for name in ("library", "output-dir", "spec", "seed", "topology", "theme", "style",

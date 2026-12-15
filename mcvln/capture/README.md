@@ -46,7 +46,24 @@ MINESTUDIO_GPU_RENDER=1 xvfb-run -a python -m mcvln.capture --map-dir dataset/.s
 
 指定历史批次时，给采集命令加 `--routes-path routes/batch_000001/routes.json`，程序自动从该批次读取指令。指令另存时，再用 `--instructions-path` 指定对应文件。没有已完成批次时，沿用旧地图的 `map_dir/routes/routes.json` 和 `map_dir/instructions/`。
 
-`--map-dir` 和显式 `--output-dir` 的相对路径以当前工作目录为基准。其余输入路径相对 `map_dir` 解析。配置内保存绝对路径。路线坐标直接使用 `[x,y,z]` 的 `path_world`，不再次转换网格坐标，也不增加眼高或格心偏移。
+`--map-dir` 和显式 `--output-dir` 的相对路径以当前工作目录为基准。其余输入路径相对 `map_dir` 解析。配置内保存绝对路径。无障碍时直接跟随 `path_world` 中的脚部坐标 `[x,y,z]`。
+
+### 障碍路线
+
+障碍在生成世界时固定。路线决定从哪侧绕行，指令决定是否明说。以下命令从仓库根目录执行，首次运行请使用新的地图和采集目录。最后一步需要 MineStudio 环境。
+
+```bash
+MAP="$PWD/dataset/.staging/maps/mixed_demo"
+(cd mcvln/world_generation && python -m generation generate --seed 42 --building-count 60 --topology plaza_grid --obstacle-mode mixed --output-dir "$MAP")
+python -m mcvln.route_generation --map-dir "$MAP" --seed 42 --num-routes 4 --min-steps 52 --max-steps 105 --min-obstacles 2 --max-obstacles 2 --required-obstacles bypass jump --bypass-side left
+python -m mcvln.instruction --map-dir "$MAP" --seed 42 --obstacle-hint on --return-to-start
+python -m mcvln.capture --map-dir "$MAP" --route-id route_000001 --return-to-start --warmup-steps 210 --initial-pitch 11 --output-dir ./dataset_demo
+python -m mcvln.dataset verify ./dataset_demo
+```
+
+要对比同一世界的左右绕行，保留地图，将第二条生成命令中的 `--bypass-side left` 改为 `right`，重新生成路线与指令，采集时加 `--append`。单程任务在指令和采集时都省略 `--return-to-start`。
+
+控制器只调整障碍前后 5 格内的横向目标。木柱按行进方向的左侧或右侧绕过，折返时左右互换，走同一条物理通道。距矮墙中心约 1.5 格时发出一次前进跳跃。指令隐藏障碍时专家仍走 `reference_side`。对齐文件的 `world_pos` 保留中心线坐标，偏移点另有 `motion_target`，实际脚部位置（含跳跃高度）以 `states.jsonl` 为准。
 
 路线输入支持数组、带 `routes` 字段的封装以及单条路线字典。`world_id` 优先取路线，其次封装，最后取地图目录名。输入 instruction 使用现有 `schema_version=1` 的 `routes[].events` 与 `routes[].instructions` 格式；按 `(world_id, route_id)` 关联，使用 `--variant-id` 选取一份英文指令。
 

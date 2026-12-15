@@ -63,4 +63,11 @@ def build_canvas(spec, buildings, roads, records):
     for b in buildings:
         root = read_template(spec.library / paths[b["template_id"]])
         canvas.paste(b, root, spec.safe_lava)
+    ox, _, oz = canvas.origin
+    for ob in roads.get("obstacles", []):
+        material = canvas.index(ob["material"])
+        for x, y, z in ob["blocks"]:
+            if canvas.grid[x - ox, y, z - oz]:
+                raise ValueError(f"{ob['obstacle_id']}: cannot overwrite an existing block")
+            canvas.grid[x - ox, y, z - oz] = material
     return canvas

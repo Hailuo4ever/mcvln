@@ -15,8 +15,10 @@ from .config import RouteConfig
 from .road_graph import RoadEdge, RoadGraph, build_road_graph
 
 if __package__ == "route_generation":
+    from obstacle_labels import ObstacleIndex
     from route_batches import reserve_output
 else:
+    from ..obstacle_labels import ObstacleIndex
     from ..route_batches import reserve_output
 
 
@@ -158,15 +160,44 @@ def _turn_issue(turns: list[Turn], gap: int) -> str | None:
 class _RoadIndex:
     """缓存物理合法的有向路径。局部绕行始终与未屏蔽已走路段的原图比较。"""
 
-    def __init__(self, graph: RoadGraph, grid_map: _GridMap):
+    def __init__(self, graph: RoadGraph, grid_map: _GridMap,
+                 obstacles: ObstacleIndex | None = None, config: RouteConfig | None = None):
+        self.obstacles = obstacles
+        self.crossings = {}
+        self.crossing_lengths = {}
+        self.unavailable = set()
         self.adj = {key: [] for key in graph.anchors}
         for key in self.adj:
             for other, edge in graph.neighbors(key):
                 if not edge.walkable or edge.distance < 1:
                     continue
                 path = _edge_path(edge, key, graph)
-                if path and all(grid_map.is_walkable(p) for p in path):
-                    self.adj[key].append((other, edge, path))
+                if not path or not all(grid_map.is_walkable(p) for p in path):
+                    continue
+                if obstacles and obstacles.centers:
+                    # A connector can share a road ID without crossing its center.
+                    ox, y, oz = config.origin
+                    world = [[x + ox, y, z + oz] for x, z in path]
+                    try:
+                        sites = list(obstacles.edge_encounters(world, edge.road_segment_id))
+                    except ValueError:
+                        continue
+                    if sites:
+                        site, = sites  # The manifest allows one obstacle per segment.
+                        arc = (key, other, edge.road_segment_id)
+                        sides = obstacles.sides(site, *site["direction"])
+                        if site["kind"] == "bypass" and not sides:
+                            continue
+                        # Distance bounds use both directions. Apply the requested
+                        # side relative to the actual heading in the DFS.
+                        if (sides and config.bypass_side in ("left", "right")
+                                and config.bypass_side not in sides):
+                            self.unavailable.add(arc)
+                        else:
+                            self.crossings[arc] = site["kind"]
+                            shortest = self.crossing_lengths.get(edge.road_segment_id, edge.distance)
+                            self.crossing_lengths[edge.road_segment_id] = min(shortest, edge.distance)
+                self.adj[key].append((other, edge, path))
         self._bounds: dict[str, tuple[dict[str, int], dict[str, int]]] = {}
 
     def bounds(self, goal: str) -> tuple[dict[str, int], dict[str, int]]:
@@ -238,6 +269,8 @@ def _search_anchor_path(
     edge_paths: list[tuple[Point, ...]] = []
     used_anchors = {start}
     used_grid = {start_pos}
+    encountered = []
+    shortest_crossing = min(index.crossing_lengths.values(), default=config.max_steps + 1)
     state_count = 0
 
     def dfs(current: str, used_steps: int, last_turns: list[Turn]):
@@ -249,11 +282,21 @@ def _search_anchor_path(
         if current == goal:
             if (config.min_steps <= used_steps <= config.max_steps
                     and config.min_anchors <= len(visits) <= config.max_anchors
+                    and len(encountered) >= config.min_obstacles
+                    and all(kind in encountered for kind in config.required_obstacles)
                     and (normal or used_steps > detour_threshold)):
                 return [key for key, _ in visits], list(path_edges), list(edge_paths)
             return None
         if len(visits) >= config.max_anchors:
             return None
+        if config.min_obstacles or config.required_obstacles:
+            # Optimistic lower bound: one remaining obstacle per edge.
+            needed = max(config.min_obstacles - len(encountered),
+                         sum(kind not in encountered for kind in config.required_obstacles))
+            if (used_steps + needed * shortest_crossing > config.max_steps
+                    or len(visits) + needed > config.max_anchors
+                    or (config.max_obstacles is not None and len(encountered) + needed > config.max_obstacles)):
+                return None
 
         options = []
         for next_id, edge, segment in index.adj[current]:
@@ -266,6 +309,14 @@ def _search_anchor_path(
                 continue
             if len(visits) + 1 + hops[next_id] > config.max_anchors:
                 continue
+            kind = None
+            if index.crossings or index.unavailable:
+                arc = (current, next_id, edge.road_segment_id)
+                if arc in index.unavailable:
+                    continue
+                kind = index.crossings.get(arc)
+                if kind and config.max_obstacles is not None and len(encountered) >= config.max_obstacles:
+                    continue
 
             turns = last_turns
             bends_here = False
@@ -279,13 +330,13 @@ def _search_anchor_path(
                 if index.local_detour(visits, next_id, new_steps, config.max_local_detour):
                     continue
                 bends_here = bool(added and added[0][0] == used_steps)
-            options.append((bends_here, next_id, edge, segment, turns[-2:]))
+            options.append((bends_here, next_id, edge, segment, turns[-2:], kind))
 
         rng.shuffle(options)
         if normal and len(options) > 1 and rng.random() < 0.7:
             options.sort(key=lambda option: option[0])
 
-        for _, next_id, edge, segment, turns in options:
+        for _, next_id, edge, segment, turns, kind in options:
             visits.append((next_id, used_steps + edge.distance))
             path_edges.append(edge)
             edge_paths.append(segment)
@@ -293,9 +344,13 @@ def _search_anchor_path(
                 used_anchors.add(next_id)
             if config.no_revisit_grid:
                 used_grid.update(segment[1:])
+            if kind:
+                encountered.append(kind)
             result = dfs(next_id, used_steps + edge.distance, turns)
             if result is not None:
                 return result
+            if kind:
+                encountered.pop()
             visits.pop()
             path_edges.pop()
             edge_paths.pop()
@@ -448,6 +503,11 @@ def _make_route_record(
         "num_steps": len(path_grid) - 1,
     }
 
+    if index and index.obstacles:
+        try:
+            index.obstacles.annotate(route, config.bypass_side)
+        except ValueError:
+            return None, "invalid_obstacle_crossing"
     return route, None
 
 
@@ -470,6 +530,16 @@ def _generate_one_route(
 
     if not graph.edges:
         failures["empty_road_graph"] += 1
+        return None, failures
+
+    minimum = max(config.min_obstacles, len(config.required_obstacles))
+    lengths = sorted(index.crossing_lengths.values())
+    if (not set(config.required_obstacles).issubset(index.crossings.values())
+            or minimum >= config.max_anchors
+            or minimum * min(lengths, default=config.max_steps + 1) > config.max_steps
+            or (config.no_revisit_grid
+                and (minimum > len(lengths) or sum(lengths[:minimum]) > config.max_steps))):
+        failures["obstacle_constraints_unavailable"] += 1
         return None, failures
 
     max_states = getattr(config, "max_search_states", 10000)
@@ -547,6 +617,15 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
         feet_y=config.feet_y,
     )
 
+    obstacles = ObstacleIndex(manifest, {"grid": grid_map.grid, "origin": config.origin})
+    if obstacles.centers:
+        # Preserve the physical map. Path indices refer to the road centerline,
+        # including one virtual point for each verified jump or bypass.
+        grid_map = _GridMap(grid_map.grid.copy())
+        ox, _, oz = config.origin
+        for x, _, z in obstacles.centers:
+            grid_map.grid[z - oz, x - ox] = 1
+
     graph = build_road_graph(
         manifest=manifest,
         anchors=anchor_result.anchors,
@@ -556,7 +635,7 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
         max_connector_distance=getattr(config, "max_connector_distance", 3),
     )
 
-    index = _RoadIndex(graph, grid_map)
+    index = _RoadIndex(graph, grid_map, obstacles, config)
     rng = random.Random(config.seed)
     routes = []
     seen_routes: set[tuple] = set()
@@ -617,6 +696,11 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
         "validation_passed": len(routes),
         "failure_reasons": dict(failure_counts),
     }
+    if (obstacles.centers or config.min_obstacles or config.max_obstacles is not None
+            or config.required_obstacles or config.bypass_side != "either"):
+        report.update(min_obstacles=config.min_obstacles, max_obstacles=config.max_obstacles,
+                      required_obstacles=list(config.required_obstacles), bypass_side=config.bypass_side,
+                      obstacle_counts=[len(route.get("obstacles", [])) for route in routes])
 
     folder, managed = reserve_output(config.manifest_path.parent, config.output_dir)
     routes_path = folder / "routes.json"

@@ -49,11 +49,17 @@ def verify_world(folder, world_id):
     return walk
 
 
-def check_path(walk, route):
+def check_path(walk, route, manifest=None):
+    from ..obstacle_labels import validate_obstacles
+    if route.get("obstacles") or (manifest and manifest.get("road_network", {}).get("obstacles")):
+        require(manifest is not None, "Cannot verify obstacles without a manifest")
+        validate_obstacles(route, walk, manifest)
+    centers = {o["path_index"] for o in route.get("obstacles", [])}
     ox, y, oz = walk["origin"]
     require(len(route["path_grid"]) == len(route["path_world"]) == route["num_steps"]+1, "Route length")
     for i, (x,z) in enumerate(route["path_grid"]):
-        require(0 <= x < walk["width"] and 0 <= z < walk["length"] and walk["grid"][z][x] == 1
+        require(0 <= x < walk["width"] and 0 <= z < walk["length"]
+                and walk["grid"][z][x] == (0 if i in centers else 1)
                 and route["path_world"][i] == [x+ox, y, z+oz], f"Invalid route point {i}")
         if i:
             u,v = route["path_grid"][i-1]
@@ -174,6 +180,8 @@ def _check_labels(route, inst, timing, n):
 def verify_capture(root, row):
     from PIL import Image
     from ..capture import CaptureConfig, Pose, RouteFollower
+    from ..capture.obstacles import check_crossings
+    from ..instruction.obstacles import check_obstacle_hints
     sample = _load(root, row)
     route, inst = sample["route"], sample["instruction"]
     cap, meta, timing = sample["capture_dir"], sample["capture"], sample["alignment"]
@@ -183,7 +191,10 @@ def verify_capture(root, row):
             ("frames", "states.jsonl", "actions.jsonl", "alignment.json"), "Non-portable recording paths")
     _check_labels(route, inst, timing, n)
     config = CaptureConfig(map_dir=sample["world_dir"], world_dir="save", **meta["config"])
-    follower = RouteFollower(route["path_world"], config)
+    check_obstacle_hints(route, inst)
+    obstacles = route.get("obstacles", ())
+    follower = RouteFollower(route["path_world"], config, obstacles)
+    positions, jumps = [], []
     require(sum(1 for _ in (cap / "frames").iterdir()) == n, "Unexpected frame count")
     digest = hashlib.sha256()
     with (cap / "states.jsonl").open(encoding="utf-8") as stream:
@@ -196,6 +207,10 @@ def verify_capture(root, row):
             require(all(math.isfinite(v) for v in state["pose"].values()), f"Invalid pose {i}")
             pose = Pose(**state["pose"])
             action = follower.update(pose, i)
+            if obstacles:
+                positions.append(pose.position)
+                if not action.done:
+                    jumps.append(action.action.get("jump", 0))
             require(action.route_index == state["progress"]["route_index"]
                     and action.done == state["progress"]["done"] == (i == n-1), f"Bad route progress {i}")
             with (cap / name).open("rb") as image_file:
@@ -213,6 +228,9 @@ def verify_capture(root, row):
             a = json.loads(line)
             require(a["step_id"] == a["from_frame_id"] == i and a["to_frame_id"] == i+1 and
                     a["repeat"] == 1 and isinstance(a["action"], dict) and a["action"], f"Bad transition {i}")
+            if obstacles:
+                require(i < len(jumps) and a["action"].get("jump", 0) == jumps[i],
+                        f"Unexpected or missing jump at {i}")
             count += 1
         require(count == n-1, "Action count mismatch")
     expected = follower.alignment(timing["events"], n)
@@ -222,9 +240,16 @@ def verify_capture(root, row):
     x, _, z = route["path_world"][-1]
     checksums = {name: hashlib.sha256((cap / name).read_bytes()).hexdigest()
                  for name in ("states.jsonl", "actions.jsonl", "capture.json", "alignment.json")}
-    return dict(status="passed", capture_id=row["capture_id"], num_frames=n, num_actions=n-1,
-                num_sentences=len(inst["sentences"]), final_error_xz=round(math.hypot(pose.x-x, pose.z-z), 5),
-                frames_sha256_tree=digest.hexdigest(), sha256=checksums)
+    report = dict(status="passed", capture_id=row["capture_id"], num_frames=n, num_actions=n-1,
+                  num_sentences=len(inst["sentences"]), final_error_xz=round(math.hypot(pose.x-x, pose.z-z), 5),
+                  frames_sha256_tree=digest.hexdigest(), sha256=checksums)
+    if obstacles:
+        passages = check_crossings(route, positions, jumps, hinted=inst["obstacle_hint"],
+                                   turnaround=timing.get("turnaround_frame"), expert=True)
+        for passage in passages:
+            require(passage["passed"], f"Invalid expert obstacle passage: {passage}")
+        report["obstacle_passages"] = passages
+    return report
 
 
 def _verify_splits(root, samples, outbound):
@@ -258,7 +283,7 @@ def verify_dataset(directory):
                 "Conflicting global IDs")
         if wid not in worlds:
             worlds[wid] = verify_world(data["world_dir"], wid)
-        check_path(worlds[wid], data["route"])
+        check_path(worlds[wid], data["route"], read(data["world_dir"] / "manifest.json"))
         outbound[rid] = outbound_key(data["route"])
         report = verify_capture(root, row)
         require(read(data["capture_dir"] / "validation.json") == report, "Validation report mismatch")

@@ -67,6 +67,8 @@ class InstructionConfig:
     num_variants: int = 1
     combine_probability: float = 0.5
     return_to_start: bool = False
+    obstacle_hint: str = "off"
+    hint_probability: float = 0.5
 
     def __post_init__(self) -> None:
         map_dir = Path(self.map_dir).expanduser().resolve()
@@ -84,6 +86,10 @@ class InstructionConfig:
 
         if self.seed is None:
             self.seed = randbits(32)
+        if self.obstacle_hint not in ("off", "on", "mixed"):
+            raise ValueError("obstacle_hint must be off, on or mixed")
+        if type(self.hint_probability) not in (int, float) or not 0 <= self.hint_probability <= 1:
+            raise ValueError("hint_probability must be between 0 and 1")
 
     @classmethod
     def from_map_dir(
@@ -127,4 +133,6 @@ class InstructionConfig:
             "num_variants": self.num_variants,
             "combine_probability": self.combine_probability,
             **({"return_to_start": True} if self.return_to_start else {}),
+            **({"obstacle_hint": self.obstacle_hint, "hint_probability": self.hint_probability}
+               if self.obstacle_hint != "off" or self.hint_probability != 0.5 else {}),
         }

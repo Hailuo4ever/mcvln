@@ -41,6 +41,21 @@ class Simulator:
         self.closed = True
 
 
+class RecordedMotion(Simulator):
+    """Play a known per-tick motion while reporting controls applied by the backend."""
+
+    def __init__(self, positions, *, ignore_jump=False):
+        self.positions = iter(positions)
+        self.ignore_jump = ignore_jump
+
+    def step(self, action):
+        self.steps += 1
+        self.x, self.y, self.z = next(self.positions)
+        if self.ignore_jump:
+            action = dict(action, jump=0)
+        return self.observe(action)
+
+
 class ServerTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -94,6 +109,82 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.requests[1]["history"], [{"action": "left", "ticks": 9}])
         self.assertEqual(base64.b64decode(self.requests[-1]["jpeg"]), (self.out / "final.jpg").read_bytes())
         self.assertNotEqual(self.requests[0]["jpeg"], self.requests[-1]["jpeg"])
+        self.assertNotIn("obstacle_passages", result)
+
+    def obstacle_route(self, kind, *, hinted=False, returning=False):
+        path = [[0, 5, z] for z in range(6)]
+        ob = dict(obstacle_id="obs_012", kind=kind, center=[0, 5, 2], direction=[0, 1],
+                  path_index=2, side="left", reference_side="left")
+        self.route.update(path_world=path, obstacles=[ob])
+        self.sample["instruction"]["obstacle_hint"] = hinted
+        if returning:
+            self.route.update(task="return_to_start", turnaround_index=5)
+            path.extend(path[-2::-1])
+            self.route["obstacles"].append(dict(ob, path_index=8, direction=[0, -1],
+                                                side="right", reference_side="right"))
+
+    @staticmethod
+    def jump_motion():
+        return [(0, 5 + max(0, min(1, (i-3)/3, (18-i)/3)), i/4) for i in range(1, 21)]
+
+    def test_jump_scored_from_executed_ticks(self):
+        self.obstacle_route("jump")
+        self.sim = RecordedMotion(self.jump_motion())
+        result = self.exercise([("jump_forward", 20), ("stop", 0)])
+        self.assertTrue(result["success"])
+        self.assertTrue(result["obstacle_passages"][0]["passed"])
+        trace = [json.loads(row) for row in (self.out / "trajectory.jsonl").read_text().splitlines()]
+        self.assertEqual([row["jump"] for row in trace], [None, 1] + [0]*19)
+        self.assertEqual([row["forward"] for row in trace], [None] + [1]*20)
+        self.assertEqual(self.requests[-1]["history"], [dict(action="jump_forward", ticks=20)])
+        for request in self.requests:
+            self.assertEqual(set(request), {"id", "step", "model", "instruction", "jpeg", "history"})
+            self.assertEqual(request["instruction"], self.sample["instruction"]["text"])
+
+    def test_ignored_jump_cannot_pass_even_at_goal(self):
+        self.obstacle_route("jump")
+        self.sim = RecordedMotion(self.jump_motion(), ignore_jump=True)
+        result = self.exercise([("jump_forward", 20), ("stop", 0)])
+        self.assertEqual(result["final_distance"], 0)
+        self.assertFalse(result["obstacle_passages"][0]["passed"])
+        self.assertFalse(result["success"])
+
+    @staticmethod
+    def bypass_motion(x):
+        return [(x * min(1, i/5, (20-i)/5), 5, i/4) for i in range(21)]
+
+    def test_hinted_wrong_side_fails(self):
+        self.obstacle_route("bypass", hinted=True)
+        self.sim = RecordedMotion(self.bypass_motion(-.5)[1:])
+        result = self.exercise([("forward", 20), ("stop", 0)])
+        passage, = result["obstacle_passages"]
+        self.assertEqual((passage["required_side"], passage["actual_side"]), ("left", "right"))
+        self.assertFalse(result["success"])
+
+    def test_unhinted_return_must_retrace_chosen_side(self):
+        self.obstacle_route("bypass", returning=True)
+        outbound = self.bypass_motion(-.5)
+        for x, expected in ((-.5, True), (1.5, False)):
+            with self.subTest(same_lane=expected):
+                self.out = self.root / f"return_{x}"
+                self.flags[1] = str(self.out)
+                self.wire = io.BytesIO()
+                self.sim = RecordedMotion(outbound[1:] + self.bypass_motion(x)[-2::-1])
+                result = self.exercise([("forward", 20), ("forward", 20), ("stop", 0)])
+                first, back = result["obstacle_passages"]
+                self.assertTrue(result["turnaround_reached"])
+                self.assertEqual((first["actual_side"], back["required_side"]), ("right", "left"))
+                self.assertTrue(first["passed"])
+                self.assertIs(back["passed"], expected)
+                self.assertIs(result["success"], expected)
+
+    def test_mock_jump_remains_unscored(self):
+        self.obstacle_route("jump")
+        self.sim = RecordedMotion(self.jump_motion())
+        result = self.exercise([("jump_forward", 20), ("stop", 0)], "--mock")
+        self.assertTrue(result["obstacle_passages"][0]["passed"])
+        self.assertIsNone(result["success"])
+        self.assertFalse(result["scored"])
 
     def test_direct_mock_cli(self):
         with patch.dict(os.environ, {}, clear=True), patch.object(cli, "ChatClient") as api, \

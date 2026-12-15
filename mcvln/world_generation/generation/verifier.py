@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from utils.nbt import read_root
+from obstacles import CLEARANCE, verify_obstacles
 from .anvil_exporter import DATA_VERSION, decode_region_blocks
 from .geometry import approach, overlaps, road_box
 from .layout import DISTRICT_SETBACK, INSTANCE_FIELDS, district_order, district_span
@@ -107,6 +108,8 @@ def _roads(manifest, by_id, grid, road):
     require(len(nodes) == len(roads["nodes"]) and len(segments) == len(roads["segments"]), "duplicate road ID")
     require(spawn in nodes.values() and roads["main_width"] == 3 and roads["spur_width"] == 2,
             "invalid spawn node or road widths")
+    obstacles = verify_obstacles(roads)
+    expected = {tuple(p) for ob in obstacles for p in ob["blocks"]}
     for sid, segment in segments.items():
         a, b = segment["centerline"]
         require(a == nodes[segment["from_node"]] and b == nodes[segment["to_node"]] and a[1] == b[1] == y+1,
@@ -124,7 +127,24 @@ def _roads(manifest, by_id, grid, road):
         require(box == segment["bbox_xz"] and lo[0] <= x <= xx <= hi[0] and lo[2] <= z <= zz <= hi[2],
                 f"{sid}: invalid road bounds")
         require((grid[x-lo[0]:xx-lo[0]+1, y, z-lo[2]:zz-lo[2]+1] == road).all(), f"{sid}: road voxel mismatch")
+        for dx, dy, dz in np.argwhere(grid[x-lo[0]:xx-lo[0]+1, y+1:y+3, z-lo[2]:zz-lo[2]+1]):
+            require((x + dx, y + 1 + dy, z + dz) in expected, f"{sid}: unlisted obstacle on road")
     return segments
+
+
+def _obstacle_voxels(manifest, grid, ids):
+    ox, _, oz = manifest["world"]["bounds"]["min"]
+    for ob in manifest["road_network"].get("obstacles", []):
+        x, y, z = ob["center"]
+        x, z = x - ox, z - oz
+        dx, dz = (CLEARANCE, 1) if ob["axis"] == "x" else (1, CLEARANCE)
+        region = grid[x-dx:x+dx+1, y:y+5, z-dz:z+dz+1]
+        require(region.shape == (2 * dx + 1, 5, 2 * dz + 1)
+                and np.count_nonzero(region) == len(ob["blocks"]),
+                f"{ob['obstacle_id']}: obstacle clearance mismatch")
+        for x, y, z in ob["blocks"]:
+            require(grid[x-ox, y, z-oz] == ids.get(ob["material"]),
+                    f"{ob['obstacle_id']}: obstacle voxel mismatch")
 
 
 def _buildings(manifest, by_id, segments):
@@ -214,10 +234,15 @@ def verify_generated_map(map_dir):
         _level(path, manifest, grid, road)
         by_id = {b["instance_id"]: b for b in manifest["buildings"]}
         segments = _roads(manifest, by_id, grid, road)
+        _obstacle_voxels(manifest, grid, ids)
         _buildings(manifest, by_id, segments)
         _regions(path / manifest["files"]["world_dir"], world, grid, ids)
     except (AttributeError, KeyError, IndexError, TypeError) as exc:
         raise ValueError(f"invalid map field: {exc}") from exc
-    return dict(status="ok", seed=manifest["seed"], topology=manifest["topology"], theme=manifest["theme"],
-                building_count=spec["building_count"], prop_count=len(by_id)-spec["building_count"],
-                world_bounds=world["bounds"])
+    result = dict(status="ok", seed=manifest["seed"], topology=manifest["topology"], theme=manifest["theme"],
+                  building_count=spec["building_count"], prop_count=len(by_id)-spec["building_count"],
+                  world_bounds=world["bounds"])
+    if manifest["road_network"].get("obstacles"):
+        result.update(obstacle_mode=manifest["road_network"]["obstacle_mode"],
+                      obstacle_count=len(manifest["road_network"]["obstacles"]))
+    return result

@@ -44,6 +44,14 @@ python -m mcvln.dataset verify
 
 每条路线保存一份英文指令，`--variant-id` 默认选 0。每两个相邻特征点对应一句。句子的帧和动作区间左闭右开，转向期间保持当前句，开始下一段前进时切换。实际动作数比帧数少 1。
 
+## 障碍与通过记录
+
+世界清单的 `road_network.obstacles` 固定方块位置，`walkable_map.json` 中占用格保持不可走。`route.json` 中的 `path_world` 是用于特征点和句子对齐的道路中心线。仅与世界清单及行进方向核对通过的 `obstacles[].path_index` 可以引用占用的中心格。复现实走轨迹请读取采集的 `states.jsonl`。
+
+绕行标签 `side` 为 `left`、`right` 或 `either`，`reference_side` 是专家实际应走的一侧。跳跃的两项均为 `null`。左右相对于当前行进方向。带障碍的指令用 `obstacle_hint` 标记是否明示。相同中心线的不同绕行标签和提示开关可分别入库，划分数据时仍在同一集合。
+
+验收时重放控制器，核对实际跳跃动作、腾空过墙与落地、绕行方向和返程通道。逐次结果写入 `validation.json` 的 `obstacle_passages`。参见[混合障碍采集示例](../capture/README.md#障碍路线)。
+
 ## 增量采集与旧批次导入
 
 已有正式数据时，默认拒绝覆盖。继续采集可显式加 `--append`。重复执行同一路线时，沿用原有世界、路线、指令编号和数据划分，每次采集都分配独立编号。新路线默认加入 `train`，若会导致跨集合泄漏则拒绝追加。

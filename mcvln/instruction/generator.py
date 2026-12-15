@@ -43,6 +43,7 @@ from urllib.parse import quote
 from .config import InstructionConfig
 from .events import build_scene_context, extract_events
 from .language import load_templates, render_variants
+from .obstacles import add_obstacle_hints, validate_obstacles
 from .return_to_start import add_return_cue
 from .validation import check_record, check_route
 
@@ -214,6 +215,7 @@ def generate_from_data(
                 raise ValueError("Duplicate route_id in the same world")
             seen.add((world_id, route_id))
             check_route(route, anchor_records, scene)
+            validate_obstacles(route, None, manifest)
             events = extract_events(route, scene, anchors=anchor_records)
             variants = render_variants(
                 events, library,
@@ -242,6 +244,7 @@ def generate_from_data(
         try:
             if config.return_to_start:
                 add_return_cue(route, record)
+            add_obstacle_hints(route, record, config)
             check_record(route, record, config)
         except (KeyError, ValueError, IndexError, TypeError) as error:
             raise InstructionGenerationError(world_id, route_id, error) from error

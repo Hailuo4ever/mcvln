@@ -5,6 +5,7 @@ from math import isfinite
 import re
 
 from .events import _anchor_lookup
+from .obstacles import check_obstacle_hints, route_hint
 from .return_to_start import RETURN_CUE, TASK
 
 
@@ -108,8 +109,10 @@ def _check_sentences(variant, events, ends, returning):
         for event in window:
             if event["type"] == "JUNCTION" and event["route_index"] == span[1]:
                 direction = event["slots"]["direction"]
+                # A bypass side cannot satisfy the junction turn requirement.
+                turn = rf"\b{direction}\b(?! of the wooden post)"
                 if direction != "straight" and (sentence["slots"].get("direction") != direction
-                                                 or not re.search(rf"\b{direction}\b", text, re.I)):
+                                                 or not re.search(turn, text, re.I)):
                     raise ValueError(f"{name}: expected a {direction} turn")
         cursor = last
     if cursor != len(events) or variant["text"] != " ".join(s["text"] for s in sentences):
@@ -132,11 +135,16 @@ def check_record(route, record, config):
         ends.append(2 * n)
     if len(record["instructions"]) != config.num_variants:
         raise ValueError("incorrect number of language variants")
+    if route.get("obstacles") and record.get("obstacle_hint") is not route_hint(record, config):
+        raise ValueError("Wrong obstacle_hint flag for this route and seed")
     for i, variant in enumerate(record["instructions"]):
         if (variant["world_id"] != record["world_id"] or variant["route_id"] != record["route_id"]
                 or variant["variant_id"] != i or variant["seed"] != config.seed):
             raise ValueError(f"variant {i}: wrong world, route, variant ID or seed")
         try:
             _check_sentences(variant, events, ends, returning)
+            if variant.get("obstacle_hint") is not record.get("obstacle_hint"):
+                raise ValueError("Inconsistent obstacle_hint across variants")
+            check_obstacle_hints(route, variant)
         except ValueError as exc:
             raise ValueError(f"variant {i}: {exc}") from exc

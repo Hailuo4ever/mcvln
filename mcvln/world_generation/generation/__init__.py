@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from utils.config import DEFAULT_OUTPUT
+from obstacles import plan_obstacles
 from .anvil_exporter import write_world
 from .canvas import build_canvas
 from .layout import layout
@@ -47,6 +48,7 @@ def generate_world(spec: WorldSpec) -> dict:
     rng = random.Random(spec.seed)
     topology, theme, picks = sample(spec, records, rng)
     buildings, roads, spawn = layout(spec, topology, picks, rng)
+    plan_obstacles(spec, roads)
     canvas = build_canvas(spec, buildings, roads, records)
 
     target.parent.mkdir(parents=True, exist_ok=True)

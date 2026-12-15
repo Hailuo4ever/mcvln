@@ -140,7 +140,7 @@ def _record_batch(tasks, config, backend, writer, settings, output_dir):
                     config.variant_id,
                 )
                 events = instruction_record.get("events", [])
-                follower = RouteFollower(route["path_world"], config)
+                follower = RouteFollower(route["path_world"], config, route.get("obstacles", ()))
                 observation = backend.reset_route(
                     route, initial_yaw=follower.initial_yaw, initial_pitch=config.initial_pitch,
                 )
