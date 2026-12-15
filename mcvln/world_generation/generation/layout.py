@@ -178,13 +178,14 @@ def _streets(spec, topology, remaining, grid, rng, mixed):
     spawn = (0, 0)
     ring_count = 0
     groups = 1
-    if topology == "crossroads":
+    # On mixed maps the village center belongs on a rural lot, not at the
+    # shared junction. A hub without a landmark can grow directly from a cross.
+    center = None
+    if not mixed and topology in ("plaza_hub", "plaza_grid"):
+        center = next((p for p in remaining if p.record["subcategory"] == "town_center"), None)
+    if topology == "crossroads" or (topology == "plaza_hub" and center is None):
         streets = [Street(axis, 0, -4, 4, True, True) for axis in ("x", "z")]
     elif topology in ("plaza_hub", "plaza_grid"):
-        # On mixed maps the plaza is shared. Site the village center on a
-        # rural lot instead of pinning a vanilla building in the urban district.
-        center = None if mixed else next(
-            (p for p in remaining if p.record["subcategory"] == "town_center"), None)
         x0, x1, z0, z1 = -4, 4, -4, 4
         if center:
             remaining.remove(center)
@@ -206,8 +207,6 @@ def _streets(spec, topology, remaining, grid, rng, mixed):
         else:
             streets.extend((Street("x", z0, x0, x0, grow_lo=True, pivot=x0),
                             Street("x", z1, x1, x1, grow_hi=True, pivot=x1)))
-        if not center:
-            streets.append(Street("x", 0, x0, x1, frontage=False))
         ring_count = 4
         remaining.sort(key=lambda p: (p.prop, p.record["subcategory"] in ("farm", "animal_pen")
                                       or p.record["worldgen_tier"] == "special_landmark"))
@@ -258,7 +257,8 @@ def _lanes(streets, group, ring_count, prefer_ring, template_id, loads, directio
     return [lane for _, lane in sorted(lanes)]
 
 
-def _find_lot(s, facing, sign, pick, anchor, setback, reach, reserved, buildings, feet, radius, limits):
+def _find_lot(s, facing, sign, pick, anchor, setback, reach, reserved, buildings, feet, radius, limits,
+              *, plaza_spurs=None):
     along = 0 if s.axis == "x" else 1
     angle = rotation_to(anchor["outdoor_facing"], facing)
     sx, _, sz = rotated_size(pick.record["size"], angle)
@@ -289,10 +289,15 @@ def _find_lot(s, facing, sign, pick, anchor, setback, reach, reserved, buildings
                for b in buildings):
             continue
         a = s.point(q)
+        if plaza_spurs is not None:
+            # Project the virtual frontage onto the through street.
+            a = (q, 0) if along == 0 else (0, q)
         end = approach(box, [a[0], feet, a[1]], facing, feet)
         bpos = (end[0], end[2])
         spur_axis = "z" if along == 0 else "x"
         spur = road_box(a, bpos, spur_axis, 1 if pick.prop else 2)
+        if plaza_spurs is not None and any(overlaps(spur, other) for other in plaza_spurs):
+            continue  # Two extended driveways must not close a loop at the junction.
         if any(overlaps(spur, b["footprint_xz"]) for b in buildings):
             continue
         if movable:
@@ -371,10 +376,16 @@ def _place(spec, topology, picks, rng, grid=None):
     remaining = list(picks)
     mixed = len({district(p.record) for p in remaining}) > 1
     streets, ring_count, groups, buildings, spurs, spawn = _streets(spec, topology, remaining, grid, rng, mixed)
+    # Keep the four virtual frontages during placement so the same seed gives
+    # the same lots and lane order. Only an occupied plaza needs a paved ring.
+    open_plaza = bool(ring_count) and not buildings
     radius = grid[0] * grid[1] // 2 if grid else None
     reach = sum(max(p.record["size"]) + 20 for p in picks) + 80
     spur_boxes = [road_box(a, b, axis, 2) for a, b, axis, _ in spurs]
     reserved = [s.reserved(reach) for s in streets]
+    if open_plaza:
+        edge = streets[0].hi
+        reserved.append({"min": [-edge, -edge], "max": [edge, edge]})
     loads, directions = Counter(), Counter()
     mode = spec.district_layout if mixed else None
     for index, (pick, group, limits) in enumerate(_frontages(remaining, streets, groups, grid, mode, buildings)):
@@ -385,7 +396,8 @@ def _place(spec, topology, picks, rng, grid=None):
         for lane in lanes:
             j, facing, sign = lane
             lot = _find_lot(streets[j], facing, sign, pick, entries[primary], setback, reach,
-                            reserved + spur_boxes, buildings, feet, radius, limits)
+                            reserved + spur_boxes, buildings, feet, radius, limits,
+                            plaza_spurs=spur_boxes if open_plaza and j < ring_count else None)
             if lot is None:
                 continue
             x, z, junction, end, axis, box = lot
@@ -400,6 +412,14 @@ def _place(spec, topology, picks, rng, grid=None):
             if grid:
                 return None
             raise ValueError(f"no available frontage for {pick.record['template_id']}")
+    if open_plaza:
+        streets = streets[ring_count:]
+        for s in streets:
+            if s.fixed == 0:
+                if s.lo == edge:
+                    s.lo = 0
+                elif s.hi == -edge:
+                    s.hi = 0
     return buildings, _network(streets, spurs, spawn, spec), [spawn[0], feet, spawn[1]]
 
 

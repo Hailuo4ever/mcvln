@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 
 
@@ -39,6 +40,11 @@ class RouteConfig:
 
     # 输出目录
     output_dir: str | Path | None = None
+
+    # 普通路线限制局部折返。主动绕行需显式开启。
+    route_mode: str = "normal"
+    min_turn_gap: int = 8
+    max_local_detour: float = 1.3
 
     @classmethod
     def from_map_dir(cls, map_dir: str | Path, **options):
@@ -109,3 +115,11 @@ class RouteConfig:
 
         if type(self.no_revisit_grid) is not bool:
             raise ValueError("no_revisit_grid must be a boolean")
+
+        if self.route_mode not in ("normal", "detour"):
+            raise ValueError("route_mode must be normal or detour")
+        if type(self.min_turn_gap) is not int or self.min_turn_gap < 1:
+            raise ValueError("min_turn_gap must be a positive integer")
+        if (type(self.max_local_detour) not in (int, float)
+                or not math.isfinite(self.max_local_detour) or self.max_local_detour < 1):
+            raise ValueError("max_local_detour must be a finite number >= 1")

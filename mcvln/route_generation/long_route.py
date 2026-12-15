@@ -127,114 +127,81 @@ def _edge_path(
     return path
 
 
-def _edge_available(
-    edge: RoadEdge,
-    from_anchor_id: str,
-    graph: RoadGraph,
-    grid_map: _GridMap,
-    used_grid: set[Point],
-    no_revisit_grid: bool,
-) -> tuple[Point, ...] | None:
-    if not edge.walkable or edge.distance < 1:
-        return None
-
-    path = _edge_path(edge, from_anchor_id, graph)
-    if path is None:
-        return None
-
-    if any(not grid_map.is_walkable(point) for point in path):
-        return None
-
-    if no_revisit_grid and any(point in used_grid for point in path[1:]):
-        return None
-
-    return path
+# A junction may span several short road segments. Inspect actual moves,
+# including bends *inside* edges, rather than counting anchors as turns.
+_JUNCTION_SPAN = 16
+_LOCAL_STEPS = 64
+Turn = tuple[int, Point]
 
 
-def _allowed_nodes(
-    graph: RoadGraph,
-    used_anchors: set[str],
-    used_grid: set[Point],
-    no_revisit_anchors: bool,
-    no_revisit_grid: bool,
-) -> set[str]:
-    allowed = set(graph.anchors)
-
-    if no_revisit_anchors:
-        allowed.difference_update(used_anchors)
-
-    if no_revisit_grid:
-        for anchor_id, anchor in graph.anchors.items():
-            if anchor.grid_pos in used_grid:
-                allowed.discard(anchor_id)
-
-    return allowed
+def _turns(points, offset: int = 0) -> list[Turn]:
+    return [(i, b) for i, (a, b, c) in enumerate(zip(points, points[1:], points[2:]), offset + 1)
+            if (b[0] - a[0], b[1] - a[1]) != (c[0] - b[0], c[1] - b[1])]
 
 
-def _remaining_distances_with_grid(
-    graph: RoadGraph,
-    goal: str,
-    allowed_nodes: set[str],
-    grid_map: _GridMap,
-    used_grid: set[Point],
-    no_revisit_grid: bool,
-) -> tuple[dict[str, int], dict[str, int]]:
-    """带物理地图检查的反向 Dijkstra 和 BFS。"""
-    if goal not in allowed_nodes:
-        return {}, {}
+def _turn_issue(turns: list[Turn], gap: int) -> str | None:
+    for i in range(1, len(turns)):
+        if turns[i][0] - turns[i-1][0] < gap:
+            return "turns_too_close"
+        if i >= 2:
+            xs, zs = zip(*(point for _, point in turns[i-2:i+1]))
+            if max(xs) - min(xs) <= _JUNCTION_SPAN and max(zs) - min(zs) <= _JUNCTION_SPAN:
+                return "too_many_junction_turns"
+    return None
 
-    distance = {goal: 0}
-    heap = [(0, goal)]
 
-    while heap:
-        dist, current = heapq.heappop(heap)
-        if dist != distance.get(current):
-            continue
+class _RoadIndex:
+    """缓存物理合法的有向路径。局部绕行始终与未屏蔽已走路段的原图比较。"""
 
-        for neighbor, edge in graph.neighbors(current):
-            if neighbor not in allowed_nodes:
+    def __init__(self, graph: RoadGraph, grid_map: _GridMap):
+        self.adj = {key: [] for key in graph.anchors}
+        for key in self.adj:
+            for other, edge in graph.neighbors(key):
+                if not edge.walkable or edge.distance < 1:
+                    continue
+                path = _edge_path(edge, key, graph)
+                if path and all(grid_map.is_walkable(p) for p in path):
+                    self.adj[key].append((other, edge, path))
+        self._bounds: dict[str, tuple[dict[str, int], dict[str, int]]] = {}
+
+    def bounds(self, goal: str) -> tuple[dict[str, int], dict[str, int]]:
+        """无向图上到指定锚点的最少步数与最少边数，作为 DFS 的乐观下界。"""
+        if goal in self._bounds:
+            return self._bounds[goal]
+        distance = {goal: 0}
+        heap = [(0, goal)]
+        while heap:
+            dist, current = heapq.heappop(heap)
+            if dist != distance[current]:
                 continue
+            for neighbor, edge, _ in self.adj[current]:
+                new_dist = dist + edge.distance
+                if new_dist < distance.get(neighbor, float("inf")):
+                    distance[neighbor] = new_dist
+                    heapq.heappush(heap, (new_dist, neighbor))
 
-            path = _edge_available(
-                edge,
-                neighbor,
-                graph,
-                grid_map,
-                used_grid,
-                no_revisit_grid,
-            )
-            if path is None:
-                continue
+        hops = {goal: 0}
+        queue = deque([goal])
+        while queue:
+            current = queue.popleft()
+            for neighbor, _, _ in self.adj[current]:
+                if neighbor not in hops:
+                    hops[neighbor] = hops[current] + 1
+                    queue.append(neighbor)
 
-            new_dist = dist + edge.distance
-            if new_dist < distance.get(neighbor, float("inf")):
-                distance[neighbor] = new_dist
-                heapq.heappush(heap, (new_dist, neighbor))
+        self._bounds[goal] = distance, hops
+        return distance, hops
 
-    hops = {goal: 0}
-    queue = deque([goal])
-
-    while queue:
-        current = queue.popleft()
-        for neighbor, edge in graph.neighbors(current):
-            if neighbor not in allowed_nodes or neighbor in hops:
-                continue
-
-            path = _edge_available(
-                edge,
-                neighbor,
-                graph,
-                grid_map,
-                used_grid,
-                no_revisit_grid,
-            )
-            if path is None:
-                continue
-
-            hops[neighbor] = hops[current] + 1
-            queue.append(neighbor)
-
-    return distance, hops
+    def local_detour(self, visits: list[tuple[str, int]], end: str, step: int, limit: float) -> bool:
+        """检查以新锚点结尾的每个局部子路径，不对长途任务施加全局最短路限制。"""
+        distances, _ = self.bounds(end)
+        for anchor, earlier in reversed(visits):
+            length = step - earlier
+            if length > _LOCAL_STEPS:
+                break
+            if length > limit * distances[anchor]:
+                return True
+        return False
 
 
 def _search_anchor_path(
@@ -245,136 +212,97 @@ def _search_anchor_path(
     config: RouteConfig,
     rng: random.Random,
     max_states: int,
+    index: _RoadIndex | None = None,
 ) -> tuple[list[str], list[RoadEdge], list[tuple[Point, ...]]] | None:
     """通过随机 DFS + 反向最短距离剪枝寻找满足预算的锚点路径。"""
-    start_anchor = graph.anchors[start]
-    goal_anchor = graph.anchors[goal]
-
-    if start_anchor.grid_pos is None or goal_anchor.grid_pos is None:
+    start_pos = graph.anchors[start].grid_pos
+    if start_pos is None or graph.anchors[goal].grid_pos is None:
         return None
 
-    path_ids = [start]
+    index = index or _RoadIndex(graph, grid_map)
+    distances, hops = index.bounds(goal)
+    if start not in distances or distances[start] > config.max_steps:
+        return None
+    normal = config.route_mode == "normal"
+    detour_threshold = distances[start] * config.max_local_detour
+    if not normal and config.max_steps <= detour_threshold:
+        return None
+
+    visits = [(start, 0)]
     path_edges: list[RoadEdge] = []
     edge_paths: list[tuple[Point, ...]] = []
-
     used_anchors = {start}
-    used_grid = {start_anchor.grid_pos}
+    used_grid = {start_pos}
     state_count = 0
 
-    def dfs(current: str, used_steps: int):
+    def dfs(current: str, used_steps: int, last_turns: list[Turn]):
         nonlocal state_count
+        if state_count >= max_states:
+            return None
         state_count += 1
 
-        if state_count > max_states:
-            return None
-
         if current == goal:
-            if (
-                config.min_steps <= used_steps <= config.max_steps
-                and config.min_anchors <= len(path_ids) <= config.max_anchors
-            ):
-                return list(path_ids), list(path_edges), list(edge_paths)
+            if (config.min_steps <= used_steps <= config.max_steps
+                    and config.min_anchors <= len(visits) <= config.max_anchors
+                    and (normal or used_steps > detour_threshold)):
+                return [key for key, _ in visits], list(path_edges), list(edge_paths)
             return None
-
-        if len(path_ids) >= config.max_anchors:
+        if len(visits) >= config.max_anchors:
             return None
-
-        allowed_nodes = _allowed_nodes(
-            graph,
-            used_anchors,
-            used_grid,
-            config.no_revisit_anchors,
-            config.no_revisit_grid,
-        )
-
-        distances, hops = _remaining_distances_with_grid(
-            graph,
-            goal,
-            allowed_nodes,
-            grid_map,
-            used_grid,
-            config.no_revisit_grid,
-        )
 
         options = []
-        for next_id, edge in graph.neighbors(current):
+        for next_id, edge, segment in index.adj[current]:
             if config.no_revisit_anchors and next_id in used_anchors:
                 continue
-            if next_id not in allowed_nodes:
+            if config.no_revisit_grid and not used_grid.isdisjoint(segment[1:]):
+                continue
+            new_steps = used_steps + edge.distance
+            if new_steps + distances[next_id] > config.max_steps:
+                continue
+            if len(visits) + 1 + hops[next_id] > config.max_anchors:
                 continue
 
-            next_anchor = graph.anchors[next_id]
-            if next_anchor.grid_pos is None:
-                continue
-            if config.no_revisit_grid and next_anchor.grid_pos in used_grid:
-                continue
-
-            segment_path = _edge_available(
-                edge,
-                current,
-                graph,
-                grid_map,
-                used_grid,
-                config.no_revisit_grid,
-            )
-            if segment_path is None:
-                continue
-
-            segment_steps = len(segment_path) - 1
-            new_steps = used_steps + segment_steps
-
-            if new_steps > config.max_steps:
-                continue
-
-            remaining = distances.get(next_id)
-            remaining_hops = hops.get(next_id)
-            if remaining is None or remaining_hops is None:
-                continue
-
-            if new_steps + remaining > config.max_steps:
-                continue
-
-            min_final_anchors = len(path_ids) + remaining_hops + 1
-            if min_final_anchors > config.max_anchors:
-                continue
-
-            options.append((next_id, edge, segment_path))
+            turns = last_turns
+            bends_here = False
+            if normal:
+                # Include the previous step so a bend at the joint is counted once.
+                prefix = edge_paths[-1][-2:-1] if edge_paths else ()
+                added = _turns(prefix + segment, used_steps - len(prefix))
+                turns = last_turns + added
+                if _turn_issue(turns, config.min_turn_gap):
+                    continue
+                if index.local_detour(visits, next_id, new_steps, config.max_local_detour):
+                    continue
+                bends_here = bool(added and added[0][0] == used_steps)
+            options.append((bends_here, next_id, edge, segment, turns[-2:]))
 
         rng.shuffle(options)
+        if normal and len(options) > 1 and rng.random() < 0.7:
+            options.sort(key=lambda option: option[0])
 
-        for next_id, edge, segment_path in options:
-            added_grid = list(segment_path[1:])
-
-            path_ids.append(next_id)
+        for _, next_id, edge, segment, turns in options:
+            visits.append((next_id, used_steps + edge.distance))
             path_edges.append(edge)
-            edge_paths.append(segment_path)
-            used_anchors.add(next_id)
-            used_grid.update(added_grid)
-
-            result = dfs(next_id, used_steps + len(segment_path) - 1)
+            edge_paths.append(segment)
+            if config.no_revisit_anchors:
+                used_anchors.add(next_id)
+            if config.no_revisit_grid:
+                used_grid.update(segment[1:])
+            result = dfs(next_id, used_steps + edge.distance, turns)
             if result is not None:
                 return result
-
-            path_ids.pop()
+            visits.pop()
             path_edges.pop()
             edge_paths.pop()
-
             if config.no_revisit_anchors:
                 used_anchors.remove(next_id)
-
             if config.no_revisit_grid:
-                for point in added_grid:
-                    used_grid.remove(point)
-            else:
-                # used_grid is irrelevant when revisits are allowed.
-                pass
-
-            if state_count > max_states:
+                used_grid.difference_update(segment[1:])
+            if state_count >= max_states:
                 break
-
         return None
 
-    return dfs(start, 0)
+    return dfs(start, 0, [])
 
 
 def _expand_path(
@@ -408,6 +336,7 @@ def _validate_route(
     graph: RoadGraph,
     grid_map: _GridMap,
     config: RouteConfig,
+    index: _RoadIndex | None = None,
 ) -> str | None:
     if len(anchor_ids) < config.min_anchors or len(anchor_ids) > config.max_anchors:
         return "anchor_count_out_of_range"
@@ -441,6 +370,8 @@ def _validate_route(
             return "missing_anchor_position"
 
     # 检查锚点是否按序出现在完整轨迹中。
+    index = index or _RoadIndex(graph, grid_map)
+    visits = []
     cursor = 0
     for anchor_id in anchor_ids:
         target = graph.anchors[anchor_id].grid_pos
@@ -448,8 +379,17 @@ def _validate_route(
             cursor += 1
         if cursor == len(path_grid):
             return "anchor_order_mismatch"
+        if config.route_mode == "normal" and index.local_detour(
+                visits, anchor_id, cursor, config.max_local_detour):
+            return "excessive_local_detour"
+        visits.append((anchor_id, cursor))
         cursor += 1
 
+    if config.route_mode == "normal":
+        return _turn_issue(_turns(path_grid), config.min_turn_gap)
+    shortest, _ = index.bounds(anchor_ids[-1])
+    if num_steps <= config.max_local_detour * shortest[anchor_ids[0]]:
+        return "detour_too_short"
     return None
 
 
@@ -462,12 +402,13 @@ def _make_route_record(
     graph: RoadGraph,
     grid_map: _GridMap,
     config: RouteConfig,
+    index: _RoadIndex | None = None,
 ) -> tuple[dict | None, str | None]:
     path_grid = _expand_path(anchor_ids, edge_paths)
     if path_grid is None:
         return None, "path_expansion_failed"
 
-    reason = _validate_route(anchor_ids, path_grid, graph, grid_map, config)
+    reason = _validate_route(anchor_ids, path_grid, graph, grid_map, config, index)
     if reason is not None:
         return None, reason
 
@@ -488,6 +429,7 @@ def _make_route_record(
 
     route = {
         "route_id": route_id,
+        "route_mode": config.route_mode,
         "world_id": config.world_id,
         "seed": route_seed,
         "start_anchor_id": anchor_ids[0],
@@ -511,6 +453,7 @@ def _generate_one_route(
     rng: random.Random,
     route_index: int,
     seen_routes: set[tuple],
+    index: _RoadIndex,
 ) -> tuple[dict | None, Counter]:
     """随机采样起终点并搜索一条满足约束的完整路线。"""
     failures = Counter()
@@ -539,6 +482,7 @@ def _generate_one_route(
             config,
             route_rng,
             max_states,
+            index,
         )
 
         if search_result is None:
@@ -555,6 +499,7 @@ def _generate_one_route(
             graph=graph,
             grid_map=grid_map,
             config=config,
+            index=index,
         )
 
         if reason is not None:
@@ -606,6 +551,7 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
         max_connector_distance=getattr(config, "max_connector_distance", 3),
     )
 
+    index = _RoadIndex(graph, grid_map)
     rng = random.Random(config.seed)
     routes = []
     seen_routes: set[tuple] = set()
@@ -619,6 +565,7 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
             rng=rng,
             route_index=route_index,
             seen_routes=seen_routes,
+            index=index,
         )
         failure_counts.update(failures)
 
@@ -654,6 +601,11 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
             {"item_id": issue.item_id, "reason": issue.reason}
             for issue in graph.issues
         ],
+        "route_mode": config.route_mode,
+        "min_turn_gap": config.min_turn_gap,
+        "max_local_detour": config.max_local_detour,
+        "local_steps": _LOCAL_STEPS,
+        "junction_span": _JUNCTION_SPAN,
         "requested_routes": config.num_routes,
         "generated_routes": len(routes),
         "failed_routes": config.num_routes - len(routes),

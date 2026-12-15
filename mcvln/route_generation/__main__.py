@@ -10,6 +10,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--map-dir", required=True, type=Path, help="含 manifest.json 的地图目录")
     parser.add_argument("--output-dir", type=Path, help="默认写入地图目录下的 routes/")
+    parser.add_argument("--route-mode", choices=("normal", "detour"), help="普通导航（默认）或主动绕行")
+    parser.add_argument("--min-turn-gap", type=int, help="普通导航相邻转弯的最短间隔，默认 8 格")
+    parser.add_argument("--max-local-detour", type=float, help="普通导航局部绕行比上限，默认 1.3")
     for field in ("num_routes", "seed", "min_steps", "max_steps", "min_anchors", "max_anchors"):
         parser.add_argument("--" + field.replace("_", "-"), type=int)
     args = vars(parser.parse_args())

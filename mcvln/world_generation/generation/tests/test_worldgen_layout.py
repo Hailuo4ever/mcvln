@@ -162,6 +162,56 @@ class LayoutTests(unittest.TestCase):
                             facing = "east" if dx > 0 else "west" if dx < 0 else "south" if dz > 0 else "north"
                             self.assertEqual(facing, e["outdoor_facing"])
 
+    def test_empty_plaza_is_a_four_way_crossing(self):
+        # Cover a single district without a landmark, odd and even mixed grids,
+        # and both orientations of the district split.
+        for topology in ("plaza_hub", "plaza_grid"):
+            for count, mode in ((3, "rural_west"), (26, "rural_north"), (60, "auto")):
+                with self.subTest(topology=topology, count=count):
+                    quota = {"windmill": 3} if count == 3 else {"town_center": 1, "windmill": 1}
+                    _, roads, spawn = self.draw(seed=42, topology=topology, building_count=count,
+                                                district_layout=mode, quota=quota)
+                    self.assertEqual(spawn, [0, 5, 0])
+                    directions, main_nodes = [], set()
+                    for s in roads["segments"]:
+                        if s["kind"] != "main":
+                            continue
+                        main_nodes.update((s["from_node"], s["to_node"]))
+                        a, b = s["centerline"]
+                        if any(max(abs(p[0]), abs(p[2])) <= 4 for p in (a, b)):
+                            self.assertTrue(a[0] == b[0] == 0 or a[2] == b[2] == 0)
+                        if spawn in (a, b):
+                            x, _, z = b if a == spawn else a
+                            dist = abs(x) + abs(z)
+                            directions.append((x // dist, z // dist))
+                    self.assertCountEqual(directions, [(1, 0), (-1, 0), (0, 1), (0, -1)])
+                    for s in roads["segments"]:
+                        if s["kind"] == "spur":
+                            self.assertIn(s["from_node"], main_nodes)
+
+    def test_crossing_driveways_do_not_form_a_smaller_ring(self):
+        # These four houses can put two driveways in the same quadrant.
+        _, roads, _ = self.draw(seed=2, topology="plaza_grid", building_count=4, quota={"house": 4})
+        spurs = [s for s in roads["segments"] if s["kind"] == "spur"]
+        for a, b in combinations(spurs, 2):
+            if a["axis"] != b["axis"]:
+                self.assertFalse(overlaps(a["bbox_xz"], b["bbox_xz"]))
+
+    def test_occupied_plaza_keeps_its_ring(self):
+        for topology in ("plaza_hub", "plaza_grid"):
+            with self.subTest(topology=topology):
+                buildings, roads, spawn = self.draw(seed=42, topology=topology, building_count=1,
+                                                    quota={"town_center": 1})
+                box = buildings[0]["footprint_xz"]
+                xmin, zmin = box["min"]
+                xmax, zmax = box["max"]
+                self.assertEqual(spawn, [0, 5, zmax + 3])
+                corners = set(product((xmin - 3, xmax + 3), (zmin - 3, zmax + 3)))
+                points = {(x, z) for s in roads["segments"] if s["kind"] == "main"
+                          for x, _, z in s["centerline"]}
+                self.assertTrue(corners <= points)
+                self.assertNotIn((0, 0), points)
+
     def test_plaza_grid_perimeter_and_connectivity(self):
         for count in (1, 10, 11, 25, 26, 45, 46, 60):
             with self.subTest(count=count):
